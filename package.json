@@ -1,0 +1,48 @@
+{
+  "name": "omnimail",
+  "version": "0.2.5",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "contracts": "go run . -contracts",
+    "build": "vite build && tsc --noEmit",
+    "preview": "go run . -web",
+    "start": "go run .",
+    "icon": "sips -z 128 128 assets/app-icon.png --out assets/mark.png",
+    "package": "pnpm icon && pnpm build && bash scripts/package.sh",
+    "check": "tsc --noEmit && go test ./...",
+    "test": "pnpm build && playwright test"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@openvibekit/ceraui": "file:packages/openvibekit-ceraui-0.1.0.tgz",
+    "@tanstack/react-router": "1.170.40",
+    "@tanstack/react-start": "1.168.59",
+    "@tiptap/core": "3.34.0",
+    "@tiptap/extension-highlight": "3.34.0",
+    "@tiptap/extension-image": "3.34.0",
+    "@tiptap/extension-placeholder": "3.34.0",
+    "@tiptap/extension-table": "3.34.0",
+    "@tiptap/extension-task-item": "3.34.0",
+    "@tiptap/extension-task-list": "3.34.0",
+    "@tiptap/markdown": "3.34.0",
+    "@tiptap/pm": "3.34.0",
+    "@tiptap/react": "3.34.0",
+    "@tiptap/starter-kit": "3.34.0",
+    "lucide-react": "0.577.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.0",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6.0.0",
+    "prettier": "^3",
+    "typescript": "6.0.3",
+    "vite": "^8.0.0"
+  }
+}

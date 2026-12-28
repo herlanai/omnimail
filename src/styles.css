@@ -1,0 +1,1586 @@
+@import "@fontsource-variable/inter/index.css";
+@import "@openvibekit/ceraui/styles.css";
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    14px/1.5 "Inter Variable",
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background: #f4f2ee;
+  overflow: hidden;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+button:disabled {
+  cursor: default;
+}
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #7296ba;
+  outline-offset: 2px;
+}
+svg.lucide {
+  flex: none;
+  stroke-width: 1.75;
+}
+hr {
+  display: block;
+  margin: 0;
+  border: 0;
+  height: 1px;
+  background: var(--ce-line);
+  box-shadow: 0 1px 0 var(--ce-light);
+}
+h1,
+h2,
+h4,
+p {
+  margin: 0;
+}
+.spacer {
+  flex: 1;
+  min-width: 0;
+}
+[data-cera-glaze="ivory"] {
+  --ce-porcelain: light-dark(#eae7e2, #343434);
+}
+[data-cera] {
+  --paper: color-mix(in srgb, var(--ce-porcelain) 42%, light-dark(#fffefa, #131415));
+  --rail: color-mix(in srgb, var(--ce-porcelain) 77%, light-dark(#fffefb, #131415));
+  --soft-text: color-mix(in srgb, var(--ce-ink) 62%, var(--paper));
+  --dim: color-mix(in srgb, var(--ce-ink) 72%, var(--paper));
+  --ce-ink: light-dark(#2d2c2a, #f5f3ef);
+  --ce-muted: light-dark(#686661, #bcbab4);
+  --ce-line: light-dark(#47392623, #ffffff26);
+  --ce-shadow: light-dark(#574b3f41, #060504ad);
+  --ce-contact: light-dark(#493b2b50, #070603d4);
+  --ce-bevel: light-dark(#71625335, #0e0b0978);
+  --ce-focus: light-dark(#6891bf, #b2cee8);
+  --ce-key: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--ce-porcelain) 18%, light-dark(white, #646260)),
+    color-mix(in srgb, var(--ce-porcelain) 71%, light-dark(white, #43423f)) 64%,
+    var(--ce-porcelain)
+  );
+  --ce-well: color-mix(in srgb, var(--ce-porcelain) 67%, light-dark(#fffefb, #060504));
+  --ce-socket: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--ce-well) 88%, light-dark(#bcafa1, #000)),
+    var(--ce-well) 58%,
+    color-mix(in srgb, var(--ce-well) 85%, light-dark(#fffefa, #42413f))
+  );
+}
+.boot {
+  height: 100dvh;
+  display: grid;
+  place-content: center;
+  gap: 14px;
+  color: #504f4d;
+}
+.shell {
+  --side: clamp(238px, 19.4vw, 288px);
+  --bar: 76px;
+  --content: min(728px, calc(100% - clamp(50px, 9vw, 128px)));
+  display: flex;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 34%, light-dark(#ffffff4d, #ffffff04), transparent 75%), var(--paper);
+}
+aside {
+  width: var(--side);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(120deg, light-dark(#ffffff19, #ffffff03), transparent 56%), var(--rail);
+  box-shadow:
+    inset -1px 0 var(--ce-line),
+    1px 0 var(--ce-light);
+  padding: 0 18px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.brand,
+.topbar,
+.side-label,
+.nav-row,
+.key,
+.account-row,
+.from-line,
+.composer-tools,
+.privacy,
+.suggestions,
+.revision,
+.menu-option,
+.letter-buttons,
+.letter-head,
+.actions,
+.list-tools,
+.reading-head,
+.answer,
+.partial,
+.notice,
+.mail-row {
+  display: flex;
+  align-items: center;
+}
+.brand {
+  padding-left: 1px;
+  gap: 7px;
+  height: calc(var(--bar) + 8px);
+  flex: none;
+}
+.brand-mark {
+  flex: none;
+  filter: drop-shadow(0 1px 0.7px var(--ce-contact)) drop-shadow(1px 3px 3px var(--ce-bevel));
+}
+.wordmark {
+  font-size: 28px;
+  font-weight: 710;
+  line-height: 0.98;
+  letter-spacing: -0.063em;
+  white-space: nowrap;
+  color: light-dark(#302d29, #f6f2eb);
+  text-shadow: 0 0.8px 0.5px var(--ce-light);
+}
+.wordmark span {
+  margin-left: 0.075em;
+  font-weight: 720;
+  color: light-dark(
+    color-mix(in srgb, var(--ce-porcelain), white 18%),
+    color-mix(in srgb, var(--ce-porcelain), white 34%)
+  );
+  text-shadow:
+    -0.55px -0.7px 0.45px var(--ce-light),
+    0.4px 0.5px 0.55px var(--ce-shadow),
+    0.65px 1px 0.7px var(--ce-contact),
+    0.9px 1.7px 2px var(--ce-shadow),
+    1.8px 3px 4px var(--ce-bevel);
+}
+[data-native="true"] .brand {
+  padding-top: var(--omnigo-titlebar-controls-bottom, 31px);
+  height: calc(var(--bar) + 4px + var(--omnigo-titlebar-controls-bottom, 31px));
+}
+button.ce-button.new-chat {
+  --ce-height: 44px;
+  padding: 0 15px;
+  margin: 5px 2px 12px;
+  border-radius: 15px;
+  font-size: 14px;
+  font-weight: 580;
+  gap: 9px;
+  flex: none;
+}
+.key {
+  margin-left: auto;
+  color: var(--soft-text);
+  font-size: 12px;
+  font-weight: 500;
+  gap: 2px;
+}
+.sidebar-scroll.ce-scroll {
+  min-height: 0;
+  max-height: none;
+  max-width: none;
+  flex: 1;
+  margin: 0 -13px 0 -6px;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.sidebar-scroll .ce-scroll-content {
+  display: flow-root;
+  width: 100%;
+  padding: 0 13px 12px 6px;
+}
+.sidebar-scroll .ce-scroll-viewport {
+  scroll-padding: 12px 0;
+}
+/* Keep the pointer target in the sidebar gutter, away from row actions. */
+.sidebar-scroll .ce-scroll-rail[data-axis="y"] {
+  --ce-thickness: 4px;
+  --ce-scroll-fill: color-mix(in srgb, var(--ce-ink) 32%, var(--rail));
+  width: 13px;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+.sidebar-scroll .ce-scroll-rail::before {
+  display: none;
+}
+.sidebar-scroll .ce-scroll-thumb {
+  box-shadow:
+    inset 0.7px 0.8px 1px var(--ce-light),
+    inset -0.6px -0.8px 1px var(--ce-bevel),
+    0 1px 2px var(--ce-line);
+}
+.sidebar-scroll [data-scrolling] .ce-scroll-rail,
+.sidebar-scroll .ce-scroll-rail:active {
+  opacity: 1;
+  transition-duration: 75ms;
+}
+@media (hover: hover) {
+  .sidebar-scroll .ce-scroll-rail:hover {
+    opacity: 1;
+    transition-duration: 75ms;
+  }
+}
+.side-label {
+  height: 36px;
+  margin: 11px 6px 3px 13px;
+  color: var(--soft-text);
+  font-size: 12px;
+  font-weight: 540;
+  justify-content: space-between;
+}
+.side-label .ce-icon {
+  --ce-height: 27px;
+}
+.nav-row {
+  width: 100%;
+  height: clamp(37px, 4.6vh, 42px);
+  gap: 13px;
+  padding: 0 14px;
+  color: color-mix(in srgb, var(--ce-ink) 88%, var(--rail));
+  text-align: left;
+  border-radius: 13px;
+  font-weight: 500;
+  transition: background 0.18s;
+}
+.nav-row svg {
+  color: var(--dim);
+}
+.nav-row:hover,
+.menu-option:hover,
+.history-item:focus-within {
+  background: var(--ce-recess);
+}
+.nav-row[aria-current] {
+  background: var(--ce-socket);
+  box-shadow: var(--ce-tiny-inset);
+  color: var(--ce-ink);
+}
+.nav-row[aria-current] svg {
+  color: inherit;
+}
+.count {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  min-width: 23px;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--ce-muted);
+  background: var(--ce-recess);
+  border-radius: 9px;
+}
+.sidebar-scroll hr {
+  margin: 17px 12px 12px;
+}
+.history-item {
+  position: relative;
+  border-radius: 13px;
+}
+.history-item .history {
+  height: 39px;
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--ce-muted);
+  gap: 12px;
+}
+.history-item .history svg {
+  color: var(--soft-text);
+}
+.history span,
+.account-name,
+.account-name small,
+.sender span,
+.mode span,
+.mail-summary :is(b, small, strong) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history-item .delete-chat {
+  --ce-height: 28px;
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  color: var(--ce-muted);
+}
+.history-item:is(:hover, :focus-within) .delete-chat {
+  opacity: 1;
+}
+.history-item:is(:hover, :focus-within) .history {
+  padding-right: 36px;
+}
+.no-chat {
+  color: var(--soft-text);
+  font-size: 13px;
+  padding: 8px 13px;
+}
+.profile-area {
+  padding-bottom: 16px;
+}
+.profile-area hr {
+  margin: 0 8px 12px;
+}
+button.ce-button.profile {
+  width: 100%;
+  height: 56px;
+  padding: 0 10px;
+  border-radius: 16px;
+  justify-content: flex-start;
+  gap: 11px;
+}
+.profile .ce-avatar {
+  flex: none;
+}
+.account-name {
+  display: block;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+}
+.account-name strong {
+  font-weight: 600;
+}
+.account-name small {
+  display: block;
+  font-size: 12px;
+  color: var(--ce-muted);
+  font-weight: 430;
+}
+.profile svg {
+  color: var(--ce-muted);
+}
+main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.topbar {
+  height: var(--bar);
+  flex: none;
+  gap: 6px;
+  padding: 0 28px;
+  color: var(--dim);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.bar-line {
+  width: 1px;
+  height: 17px;
+  background: var(--ce-line);
+  box-shadow: 1px 0 var(--ce-light);
+  margin: 0 4px;
+}
+.right-line {
+  margin: 0 9px 0 16px;
+}
+button.ce-button.mode,
+.folder-title {
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--ce-ink);
+  padding: 0 8px;
+  min-width: 0;
+  gap: 7px;
+}
+.mode span {
+  max-width: 30vw;
+}
+.mode svg {
+  color: var(--ce-muted);
+}
+.glazes {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.swatch {
+  display: grid;
+  place-items: center;
+  --pigment: #eee9e0;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  position: relative;
+  color: #48433e;
+  background: radial-gradient(circle at 30% 22%, #ffffff9e, transparent 70%), var(--pigment);
+  box-shadow:
+    inset 0.9px 1.1px 1px #fff9,
+    inset -1.6px -2px 3.3px #28201426,
+    0 0.5px 1px #2f231d60,
+    1px 2px 3px #33251435;
+  transition: scale 0.18s var(--ce-spring);
+}
+.swatch:hover {
+  scale: 1.13;
+}
+.swatch[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  box-shadow: var(--ce-tiny-inset);
+}
+.swatch.celadon {
+  --pigment: #a6cbbd;
+}
+.swatch.mist {
+  --pigment: #9ebadf;
+}
+.swatch.rose {
+  --pigment: #e7b5a9;
+}
+.swatch.lilac {
+  --pigment: #bca8d8;
+}
+button.hide-drawer,
+button.show-drawer,
+.veil {
+  display: none;
+}
+@media (min-width: 761px) {
+  .shell[data-compact="true"] aside {
+    display: none;
+  }
+  .shell[data-compact="true"][data-native="true"] .topbar {
+    padding-left: calc(var(--omnigo-titlebar-inset-left, 82px) + 16px);
+  }
+}
+.chat {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.welcome {
+  justify-content: center;
+  overflow: auto;
+  padding: 0 0 calc(var(--bar) + 3vh);
+}
+.greeting {
+  text-align: center;
+  flex: none;
+  margin: 0 18px clamp(22px, 3.9vh, 42px);
+}
+.mail-art {
+  width: clamp(112px, 18vh, 168px);
+  margin: 0 auto 10px;
+  position: relative;
+}
+.mail-art img {
+  width: 100%;
+  height: auto;
+  display: block;
+  filter: drop-shadow(2px 5px 4px #5e45202b);
+  position: relative;
+  z-index: 1;
+}
+.mail-art:after {
+  content: "";
+  position: absolute;
+  left: 17%;
+  width: 68%;
+  bottom: 4%;
+  height: 7%;
+  background: light-dark(#70553638, #0007);
+  filter: blur(8px);
+  border-radius: 50%;
+}
+h1 {
+  font-size: clamp(28px, 2.55vw, 38px);
+  font-weight: 630;
+  letter-spacing: -0.045em;
+  line-height: 1.4;
+  text-indent: 0.42em;
+}
+.greeting p {
+  font-size: 15px;
+  color: var(--ce-muted);
+  letter-spacing: 0.01em;
+  margin-top: 10px;
+}
+.compose-area,
+.conversation-inner {
+  width: var(--content);
+  flex: none;
+}
+.composer.ce-panel {
+  border-radius: 32px;
+  background: linear-gradient(
+    156deg,
+    color-mix(in srgb, var(--ce-porcelain) 42%, light-dark(white, #514f4c)),
+    var(--ce-porcelain)
+  );
+  padding: 10px;
+  box-shadow:
+    var(--ce-rim),
+    0 0 0 0.7px var(--ce-line),
+    0 2px 2px -1px var(--ce-contact),
+    2px 5px 10px -4px var(--ce-shadow),
+    9px 20px 32px -13px var(--ce-shadow);
+}
+.writing-well.ce-panel {
+  border-radius: 23px;
+  padding: 17px 16px 14px 19px;
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--ce-porcelain) 85%, light-dark(#faf7ed, #090907)),
+    color-mix(in srgb, var(--ce-porcelain) 28%, light-dark(#fffefb, #171615)) 70%
+  );
+  box-shadow: var(--ce-inset);
+  transition: box-shadow 0.25s;
+}
+.writing-well:focus-within {
+  box-shadow:
+    var(--ce-inset),
+    inset 0 0 0 1.4px light-dark(#74879569, #91b0d691);
+}
+.writing-well textarea.prompt {
+  display: block;
+  width: 100%;
+  font-family: inherit;
+  font-weight: 420;
+  font-size: 16px;
+  line-height: 1.65;
+  margin: 0;
+  background: none;
+  border: 0;
+  resize: none;
+  outline: none;
+  border-radius: 0;
+  padding: 3px 5px 0;
+  min-height: clamp(65px, 9.8vh, 106px);
+  max-height: 22vh;
+  letter-spacing: 0.005em;
+  color: var(--ce-ink);
+}
+.prompt::placeholder {
+  color: color-mix(in srgb, var(--ce-ink) 55%, var(--paper));
+  opacity: 1;
+}
+.composer-tools {
+  gap: 6px;
+  margin-top: 5px;
+}
+button.ce-button.add-contact {
+  --ce-height: 34px;
+  width: 34px;
+  flex: none;
+  padding: 0;
+}
+button.ce-button.sender {
+  padding: 0 10px;
+  --ce-height: 34px;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 480;
+  color: var(--ce-muted);
+}
+button.ce-button.submit {
+  --ce-height: 41px;
+}
+button.submit svg.lucide {
+  stroke-width: 2.1;
+}
+.suggestions {
+  justify-content: center;
+  gap: 14px;
+  margin: 28px 0 0;
+}
+.suggestions button.ce-button {
+  gap: 8px;
+  padding: 0 17px;
+  --ce-height: 37px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.suggestions button:hover,
+.submit:enabled:hover {
+  translate: 0 -2px;
+}
+.suggestions svg {
+  stroke-width: 2;
+}
+.blue {
+  color: light-dark(#6082b2, #a4c7ef);
+}
+.green {
+  color: light-dark(#508674, #91cbb6);
+}
+.purple {
+  color: light-dark(#9075b7, #c5a9ee);
+}
+.rose {
+  color: light-dark(#c57568, #ebb1a8);
+}
+.privacy {
+  justify-content: center;
+  gap: 6px;
+  color: var(--soft-text);
+  font-size: 12px;
+  height: 58px;
+  flex: none;
+}
+.welcome .privacy {
+  position: absolute;
+  bottom: 4px;
+}
+
+/* Active conversation */
+.conversation,
+.mail-pane {
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ce-line) transparent;
+}
+.conversation {
+  width: 100%;
+}
+.conversation-inner {
+  margin: auto;
+  padding: 18px 3px 30px;
+  overflow-wrap: anywhere;
+}
+.turn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 24px;
+  margin-bottom: 18px;
+}
+.user-bubble {
+  padding: 13px 19px;
+  max-width: 86%;
+  background: var(--ce-key);
+  box-shadow: var(--ce-small);
+  border-radius: 22px 22px 6px;
+  align-self: flex-end;
+  white-space: pre-wrap;
+  line-height: 1.7;
+  font-size: 15px;
+}
+.answer {
+  font-size: 15px;
+  line-height: 1.7;
+  gap: 10px;
+  align-items: flex-start;
+}
+.answer svg {
+  margin-top: 4px;
+  color: light-dark(#567cad, #a3bbec);
+}
+.thinking {
+  color: var(--ce-muted);
+}
+.thinking svg {
+  animation: breath 1.4s ease infinite;
+}
+@keyframes breath {
+  50% {
+    opacity: 0.4;
+    scale: 0.8;
+  }
+}
+.partial {
+  gap: 16px;
+  font-size: 13px;
+  color: var(--ce-muted);
+  flex-wrap: wrap;
+}
+.partial span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.letter {
+  padding: 0 12px;
+  border-radius: 24px;
+}
+.letter-head,
+.letter-head span,
+.letter-head .saved {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.letter-head {
+  height: 52px;
+  justify-content: space-between;
+  padding: 0 9px;
+  font-weight: 600;
+}
+.letter-head .saved {
+  font-size: 12px;
+  font-weight: 490;
+  color: light-dark(#4d7266, #a4cfbe);
+  gap: 4px;
+}
+.letter-head .saved:hover {
+  text-decoration: underline;
+}
+.stationery {
+  padding: 20px 24px 25px;
+  box-shadow: var(--ce-tiny-inset);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--paper) 58%, light-dark(#fff, #252423));
+}
+dl {
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr);
+  gap: 9px 10px;
+  margin: 0;
+  align-items: baseline;
+  font-size: 14px;
+  font-weight: 430;
+}
+dt {
+  color: var(--ce-muted);
+  font-size: 13px;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+dd b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.stationery hr,
+.reading hr {
+  margin: 17px 0;
+}
+.message-body {
+  font-size: 15px;
+  line-height: 1.85;
+  font-weight: 420;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  letter-spacing: 0.01em;
+}
+.letter-buttons,
+.actions {
+  justify-content: flex-end;
+  gap: 12px;
+}
+.letter-buttons {
+  padding: 11px 4px 13px;
+}
+.revision {
+  margin: 0 4px 13px;
+  gap: 9px;
+  font-size: 12.5px;
+  color: var(--ce-muted);
+  flex-wrap: wrap;
+}
+.revision button {
+  padding: 4px 9px;
+  border: 1px solid var(--ce-line);
+  border-radius: 16px;
+}
+.revision button:hover {
+  background: var(--ce-recess);
+}
+.ongoing .compose-area {
+  padding-top: 12px;
+}
+.ongoing .writing-well textarea.prompt {
+  min-height: 48px;
+  font-size: 15px;
+}
+.ongoing .writing-well.ce-panel {
+  padding: 10px 12px 10px 15px;
+}
+.ongoing .composer.ce-panel {
+  padding: 8px;
+  border-radius: 28px;
+}
+.ongoing .composer-tools {
+  margin-top: 2px;
+}
+.ongoing button.submit {
+  --ce-height: 37px;
+}
+.ongoing .privacy {
+  height: 50px;
+}
+
+/* Panels and menus */
+.ce-modal.settings {
+  width: min(470px, 92vw);
+}
+.ce-modal.edit-dialog {
+  width: min(650px, 94vw);
+}
+.ce-modal .ce-modal-body {
+  padding: 26px 28px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ce-modal .ce-modal-body p,
+.form-stack summary {
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--ce-muted);
+  opacity: 1;
+}
+.form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.form-stack details .ce-field {
+  margin-top: 12px;
+}
+.form-stack summary {
+  cursor: pointer;
+}
+.form-stack .ce-field {
+  font-size: 13px;
+}
+.form-stack .ce-entry {
+  border-radius: 13px;
+  min-width: 0;
+}
+.form-stack textarea {
+  resize: vertical;
+  line-height: 1.75;
+  min-height: 110px;
+}
+.server-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 100px;
+}
+.ce-modal .actions button {
+  --ce-height: 38px;
+}
+.from-line {
+  color: var(--ce-muted);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.ce-popup.ce-panel {
+  padding: 8px;
+  border-radius: 20px;
+  min-width: 195px;
+}
+.ce-popup.account-menu {
+  width: min(267px, 95vw);
+}
+.account-menu h4 {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ce-muted);
+  padding: 8px 12px;
+}
+.account-menu hr {
+  margin: 6px 8px;
+}
+.account-menu form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 10px;
+}
+.account-menu .ce-entry {
+  min-width: 0;
+  flex: 1;
+  border-radius: 14px;
+}
+.ce-surface button.menu-option {
+  width: 100%;
+  gap: 11px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  font-size: 14px;
+  font-weight: 475;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.account-row .menu-option {
+  flex: 1;
+  min-width: 0;
+}
+.recipients button.menu-option {
+  justify-content: space-between;
+  font-size: 13px;
+  min-height: 38px;
+}
+.recipients small {
+  color: var(--ce-muted);
+  font-size: 12px;
+}
+.ce-modal .ce-modal-body [role="alert"],
+[role="alert"] {
+  color: var(--ce-error);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.notice {
+  border-radius: 18px;
+  box-shadow: var(--ce-raised);
+  background: var(--ce-key);
+  gap: 15px;
+  padding: 8px 8px 8px 17px;
+  position: absolute;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  width: max-content;
+  max-width: 90%;
+}
+
+/* Mail folders */
+.mail-pane {
+  padding: 14px max(28px, calc((100% - 920px) / 2)) 60px;
+}
+.list-tools {
+  gap: 14px;
+  padding: 0 4px 24px;
+}
+.list-tools > .ce-entry {
+  min-width: 0;
+  flex: 0 1 350px;
+}
+.list-tools .sender {
+  max-width: 40%;
+  flex: none;
+}
+.message-list {
+  border-radius: 22px;
+  padding: 6px 10px;
+}
+.mail-row {
+  gap: 16px;
+  text-align: left;
+  position: relative;
+}
+.message-list .mail-row {
+  padding: 16px 17px;
+  width: 100%;
+  border-radius: 16px;
+}
+.mail-row + .mail-row::before {
+  position: absolute;
+  content: "";
+  inset: 0 16px auto;
+  height: 1px;
+  background: var(--ce-line);
+  box-shadow: 0 1px var(--ce-light);
+}
+.mail-row.unread::after {
+  position: absolute;
+  content: "";
+  left: 3px;
+  width: 6px;
+  height: 6px;
+  background: #7397c0;
+  border-radius: 50%;
+}
+.mail-row:hover {
+  background: var(--ce-recess);
+}
+.mail-summary {
+  min-width: 0;
+  flex: 1;
+}
+.mail-summary span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mail-summary :is(b, strong, small) {
+  display: block;
+  font-weight: 455;
+  line-height: 1.7;
+}
+.mail-summary time,
+.mail-summary small {
+  font-size: 12px;
+  color: var(--ce-muted);
+  font-weight: 420;
+}
+.mail-summary time {
+  margin-left: auto;
+  flex: none;
+}
+.mail-summary b {
+  font-size: 15px;
+}
+.mail-summary small {
+  font-size: 13px;
+}
+.unread :is(b, strong) {
+  font-weight: 620;
+}
+.mail-row .ce-avatar {
+  flex: none;
+  font-weight: 550;
+}
+.empty {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  color: var(--ce-muted);
+  min-height: 45vh;
+}
+.reading-status {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--ce-key);
+  border-radius: 20px;
+  box-shadow: var(--ce-small);
+  padding: 10px 20px;
+  display: flex;
+  gap: 8px;
+}
+.reading {
+  padding: 28px 34px 40px;
+}
+.reading-head {
+  justify-content: space-between;
+  gap: 25px;
+  margin-bottom: 18px;
+}
+.reading-head h2 {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+/* Short windows, split views and mobile preview */
+@media (max-width: 1060px) {
+  .shell {
+    --side: 220px;
+    --content: min(728px, calc(100% - 60px));
+  }
+  aside {
+    padding: 0 13px;
+  }
+  .topbar {
+    padding: 0 18px;
+  }
+  .suggestions {
+    gap: 10px;
+  }
+  .suggestions button.ce-button {
+    padding: 0 13px;
+    font-size: 13px;
+  }
+}
+@media (max-height: 740px) {
+  .shell {
+    --bar: 60px;
+  }
+  .brand {
+    height: 64px;
+  }
+  .mail-art {
+    width: clamp(94px, 16vh, 120px);
+    margin-bottom: 6px;
+  }
+  .greeting {
+    margin-bottom: 22px;
+  }
+  .greeting p {
+    margin-top: 6px;
+    font-size: 14px;
+  }
+  .suggestions {
+    margin-top: 21px;
+  }
+  .privacy,
+  .ongoing .privacy {
+    height: 40px;
+  }
+  .side-label {
+    margin: 4px 6px 1px 13px;
+    height: 29px;
+  }
+  .sidebar-scroll hr {
+    margin: 10px 12px;
+  }
+  .nav-row {
+    height: 37px;
+  }
+  .history-item .history {
+    height: 34px;
+  }
+  .profile-area {
+    padding-bottom: 8px;
+  }
+  .profile-area hr {
+    margin: 0 8px 5px;
+  }
+  .welcome {
+    padding-bottom: 62px;
+  }
+  .writing-well.ce-panel {
+    padding: 12px 13px 11px 15px;
+  }
+  .writing-well textarea.prompt {
+    font-size: 15px;
+    min-height: 56px;
+  }
+}
+@media (max-width: 760px) {
+  .shell {
+    --side: min(276px, 80vw);
+    --bar: 62px;
+    --content: calc(100% - 36px);
+  }
+  .topbar {
+    padding: 0 14px;
+    gap: 3px;
+  }
+  aside {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 7;
+    box-shadow: var(--ce-floating);
+    padding: 0 16px;
+  }
+  .shell[data-drawer="false"] aside {
+    display: none;
+  }
+  .veil {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 6;
+    background: #211b1644;
+    backdrop-filter: blur(3px);
+  }
+  button.show-drawer,
+  button.hide-drawer {
+    display: inline-flex;
+  }
+  button.hide-drawer {
+    margin-left: auto;
+  }
+  button.panel,
+  .bar-line {
+    display: none;
+  }
+  .mail-pane {
+    padding: 12px 16px 50px;
+  }
+  .list-tools {
+    gap: 6px;
+  }
+  .list-tools .sender span {
+    max-width: 100px;
+  }
+  .reading {
+    padding: 18px;
+  }
+  .profile-area {
+    padding-bottom: 14px;
+  }
+  .stationery {
+    padding: 17px;
+  }
+  .privacy {
+    height: 48px;
+  }
+  .suggestions {
+    gap: 11px;
+  }
+  .glazes {
+    gap: 9px;
+    margin-right: 9px;
+  }
+  .swatch {
+    width: 17px;
+    height: 17px;
+  }
+  .swatch[aria-pressed="true"]::before {
+    inset: -3px;
+  }
+  .welcome {
+    padding-bottom: 54px;
+  }
+  .chat h1 {
+    font-size: 27px;
+  }
+  .greeting p {
+    font-size: 14px;
+  }
+  .writing-well textarea.prompt {
+    font-size: 15px;
+  }
+}
+@media (max-width: 530px) {
+  .topbar {
+    padding: 0 10px;
+  }
+  .mode span {
+    max-width: 22vw;
+  }
+  .mail-art {
+    width: clamp(100px, 15dvh, 140px);
+  }
+  .greeting p {
+    font-size: 13px;
+  }
+  .greeting {
+    margin-bottom: 25px;
+  }
+  .composer.ce-panel,
+  .ongoing .composer.ce-panel {
+    padding: 7px;
+    border-radius: 27px;
+  }
+  .writing-well.ce-panel {
+    padding: 12px;
+    border-radius: 21px;
+  }
+  .writing-well textarea.prompt {
+    min-height: 85px;
+  }
+  .suggestions {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 14px 18px;
+    margin-top: 23px;
+  }
+  .suggestions button.ce-button {
+    --ce-height: 35px;
+    padding: 0 16px;
+  }
+  .letter-head {
+    padding: 0 3px;
+  }
+  .revision button:last-child {
+    display: none;
+  }
+  .revision {
+    gap: 6px;
+  }
+  .letter {
+    padding: 0 8px;
+  }
+  .ce-modal .ce-modal-body {
+    padding: 20px;
+  }
+  .message-list .mail-row {
+    gap: 8px;
+    padding: 14px 9px 14px 16px;
+  }
+  .message-body {
+    font-size: 14px;
+  }
+  .list-tools {
+    flex-wrap: wrap;
+  }
+  .list-tools > .ce-entry {
+    order: 2;
+    flex-basis: 100%;
+    margin-top: 8px;
+  }
+  .list-tools .sender {
+    max-width: 80%;
+    order: -1;
+  }
+  .list-tools .sender span {
+    max-width: 55vw;
+  }
+  .account-row .menu-option {
+    padding-left: 6px;
+  }
+  .sender.ce-button {
+    padding: 0 5px;
+  }
+  .chat .privacy {
+    font-size: 11px;
+  }
+}
+@media (max-width: 365px) {
+  .glazes {
+    gap: 7px;
+    margin-right: 3px;
+  }
+  .swatch {
+    width: 14px;
+    height: 14px;
+  }
+  button.ce-button.mode {
+    padding: 0 3px;
+    font-size: 13px;
+  }
+  .mode span {
+    max-width: 55px;
+  }
+}
+@media (max-height: 545px) {
+  .welcome .mail-art,
+  .welcome .privacy {
+    display: none;
+  }
+  .welcome {
+    padding: 10px 0 20px;
+    justify-content: safe center;
+  }
+  .welcome .greeting {
+    margin-bottom: 14px;
+  }
+  .suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .greeting p {
+    display: none;
+  }
+  .ongoing .revision,
+  .ongoing .privacy {
+    display: none;
+  }
+  .ongoing {
+    padding-bottom: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Keep the latest instruction and a typical short draft visible together. */
+.profile .account-name small {
+  font-size: 11.5px;
+}
+.conversation {
+  mask-image: linear-gradient(transparent, #000 13px, #000 calc(100% - 12px), transparent);
+}
+.conversation-inner {
+  padding-top: 14px;
+  padding-bottom: 21px;
+}
+.turn {
+  gap: 16px;
+  margin-bottom: 13px;
+}
+.user-bubble {
+  padding: 10px 17px;
+  max-width: 94%;
+}
+.letter-head {
+  height: 46px;
+}
+.stationery {
+  padding: 16px 22px 18px;
+}
+.stationery dl {
+  gap: 6px 10px;
+}
+.stationery hr {
+  margin: 13px 0;
+}
+.stationery .message-body {
+  line-height: 1.65;
+  font-weight: 400;
+}
+.letter-buttons {
+  padding: 9px 4px 11px;
+}
+.writing-well textarea.prompt {
+  font-weight: 400;
+}
+.ongoing .writing-well textarea.prompt {
+  min-height: 40px;
+}
+@media (max-width: 530px) {
+  .stationery {
+    padding: 14px;
+  }
+  .profile .account-name small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 530px) {
+  .list-tools:has(> button:first-child) {
+    flex-wrap: nowrap;
+  }
+  .list-tools:has(> button:first-child) .sender {
+    max-width: 44%;
+    min-width: 0;
+  }
+  .list-tools:has(> button:first-child) button:first-child {
+    padding: 0 5px;
+  }
+}
+.ce-popup.recipients {
+  width: min(314px, 94vw);
+  max-height: min(422px, 82dvh);
+}
+.recipient-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+.recipient-fields .ce-entry {
+  min-height: 37px;
+  font-size: 13px;
+}
+.recipients [role="alert"] {
+  margin: 4px 10px 10px;
+}
+.contact-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.contact-row button.menu-option {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 11px;
+}
+.contact-row button.menu-option :is(small, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contact-row button.menu-option span {
+  max-width: 45%;
+  flex: none;
+}
+
+/* CeraUI mode switch */
+.mode-switch.ce-selector {
+  --ce-gap: 3.5px;
+  width: 190px;
+  flex: none;
+  font-size: 13px;
+}
+.mode-switch.ce-selector > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 31px;
+  gap: 7px;
+  padding: 0 6px;
+}
+:lang(en) .mode-switch.ce-selector {
+  width: 208px;
+}
+.folder-title {
+  white-space: nowrap;
+}
+.letter-buttons {
+  flex-wrap: wrap;
+}
+.mail-files {
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.mail-files a {
+  color: var(--ce-ink);
+}
+@media (max-width: 965px) and (min-width: 761px), (max-width: 648px) {
+  .topbar {
+    gap: 3px;
+  }
+  .topbar .folder-title {
+    display: none;
+  }
+  .topbar .right-line {
+    margin: 0 6px;
+  }
+  .topbar .glazes {
+    gap: 9px;
+  }
+  .topbar .swatch {
+    height: 17px;
+    width: 17px;
+  }
+}
+@media (max-width: 530px) {
+  .topbar .mode-switch.ce-selector {
+    width: 156px;
+    font-size: 12px;
+  }
+  .mode-switch.ce-selector > button {
+    height: 30px;
+  }
+  .mode-switch.ce-selector svg {
+    display: none;
+  }
+  .topbar .glazes {
+    gap: 7px;
+    margin-right: 2px;
+  }
+  .topbar .swatch {
+    width: 14px;
+    height: 14px;
+  }
+  .letter-buttons {
+    gap: 8px;
+  }
+  .letter-buttons .ce-button {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .letter-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+@media (max-width: 421px) {
+  .topbar .glazes {
+    display: none;
+  }
+}
+@media (max-width: 960px) and (min-width: 761px), (max-width: 660px) and (min-width: 531px) {
+  :lang(en) .suggestions {
+    gap: 7px;
+  }
+  :lang(en) .suggestions button.ce-button {
+    font-size: 12px;
+    padding: 0 9px;
+    gap: 5px;
+  }
+}

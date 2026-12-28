@@ -1,0 +1,16 @@
+.DS_Store
+node_modules/
+.pnpm-store/
+.tanstack/
+.output/
+!dist/
+dist/*
+!dist/client.placeholder
+build/
+test-results/
+playwright-report/
+.env*
+*.log
+!docs/
+!docs/*.png
+!docs/*.md

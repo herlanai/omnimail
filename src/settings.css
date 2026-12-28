@@ -1,0 +1,230 @@
+/* Settings use the same Cera glaze as the active workspace. */
+dialog.ce-modal.settings {
+  width: min(500px, 94vw);
+}
+dialog.ce-modal.settings.account-settings {
+  width: min(736px, 94vw);
+}
+.settings.ce-modal .ce-modal-body {
+  gap: 16px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.settings .actions {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.settings .account-list.ce-panel {
+  padding: 6px;
+  border-radius: 18px;
+  background: var(--ce-well);
+  box-shadow: var(--ce-tiny-inset);
+}
+.settings .account-row + .account-row {
+  border-top: 1px solid var(--ce-line);
+}
+.settings .account-row .ce-icon {
+  color: var(--ce-muted);
+}
+.settings .setting-choice,
+.settings .language-setting,
+.settings .provider-summary,
+.settings .google-details,
+.settings .server-panel h3,
+.settings .settings-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.settings .language-setting {
+  justify-content: space-between;
+  border-top: 1px solid var(--ce-line);
+  padding: 16px 2px 0;
+}
+.settings .language-setting .ce-selector {
+  width: min(75%, 296px);
+}
+.settings .language-setting .ce-selector button {
+  padding: 0 5px;
+  font-size: 13px;
+}
+.settings .google-login.ce-panel {
+  padding: 15px 17px 13px;
+  border-radius: 19px;
+  background: var(--ce-key);
+  box-shadow: var(--ce-rim), var(--ce-small);
+}
+.settings .provider-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--ce-socket);
+  box-shadow: var(--ce-tiny-inset);
+  color: light-dark(#476c9c, #a8c9f8);
+  font:
+    720 22px/1 "Inter Variable",
+    sans-serif;
+}
+.settings .provider-summary strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 630;
+}
+.settings .provider-summary small,
+.settings .google-details,
+.settings .settings-hint {
+  color: var(--ce-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.settings .provider-summary .ce-button {
+  gap: 7px;
+  margin-left: auto;
+}
+.settings .google-details {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-top: 11px;
+  gap: 5px;
+}
+.settings .google-login p {
+  margin-top: 12px;
+}
+.settings .setup-link {
+  color: var(--ce-ink);
+  font-weight: 520;
+  text-decoration: underline;
+  text-decoration-color: var(--ce-line);
+  text-underline-offset: 4px;
+}
+.settings .setup-link:hover {
+  text-decoration-color: currentColor;
+}
+.settings .settings-hint {
+  align-items: flex-start;
+  gap: 7px;
+}
+.settings .settings-hint svg {
+  margin-top: 2px;
+}
+.settings .settings-hint.verified {
+  color: light-dark(#35604e, #a4d5c8);
+}
+.settings .mail-connection,
+.settings .mail-connection fieldset {
+  gap: 14px;
+}
+.settings .mail-connection fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  border: 0;
+  min-width: 0;
+  padding: 0;
+}
+.settings .account-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+}
+.settings .identity-fields {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(136px, 0.84fr);
+}
+.settings .mail-connection .ce-field {
+  gap: 6px;
+}
+.settings .mail-connection .ce-entry {
+  min-height: 40px;
+  padding-inline-start: 12px;
+}
+.settings .mail-connection .ce-entry:has(input[type="number"]) {
+  padding-inline: 10px 4px;
+}
+.settings .server-panel {
+  min-width: 0;
+  border-radius: 18px;
+  padding: 12px 13px 14px;
+  background: color-mix(in srgb, var(--ce-porcelain) 68%, var(--ce-well));
+  box-shadow:
+    var(--ce-rim),
+    0 0 0 1px var(--ce-line),
+    1px 2px 5px -3px var(--ce-shadow);
+}
+.settings .server-panel h3 {
+  margin: 0 2px 9px;
+  font-weight: 570;
+  gap: 7px;
+}
+.settings .server-panel h3 small {
+  margin-left: auto;
+  color: var(--ce-muted);
+  font-size: 11px;
+  letter-spacing: 0.025em;
+}
+.settings .server-fields {
+  grid-template-columns: minmax(0, 1fr) 86px;
+  gap: 9px;
+}
+.settings .mail-connection .actions > button:first-child {
+  margin-right: auto;
+}
+.settings .mail-connection input[readonly] {
+  color: var(--ce-muted);
+}
+@media (max-width: 700px) {
+  .settings .account-fields:has(.server-panel) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 14px;
+  }
+  .settings .identity-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+  .settings .identity-fields > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 530px) {
+  .settings.ce-modal .ce-modal-body {
+    gap: 14px;
+    padding: 18px;
+  }
+  .settings .language-setting {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .settings .language-setting .ce-selector {
+    width: 100%;
+  }
+  .settings .provider-summary {
+    flex-wrap: wrap;
+  }
+  .settings .provider-summary .ce-button {
+    width: 100%;
+  }
+  .settings .google-details {
+    flex-direction: column;
+    align-items: start;
+  }
+  .settings .account-fields:not(.identity-fields) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings .mail-connection fieldset > .account-fields {
+    row-gap: 12px;
+    column-gap: 10px;
+  }
+  .settings .mail-connection .actions {
+    gap: 7px;
+  }
+  .settings .actions button.ce-button {
+    font-size: 13px;
+    padding-inline: 12px;
+  }
+  .settings-en .mail-connection .actions button:last-child {
+    width: 100%;
+  }
+}

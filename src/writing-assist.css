@@ -1,0 +1,105 @@
+dialog.ce-modal.writing-assist {
+  width: min(580px, 94vw);
+}
+.writing-assist.ce-modal .ce-modal-body {
+  gap: 15px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.writing-title,
+.writing-source summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.writing-source {
+  background: var(--ce-well);
+  box-shadow: var(--ce-tiny-inset);
+  border-radius: 14px;
+  font-size: 13px;
+}
+.writing-source summary {
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.writing-source summary::-webkit-details-marker {
+  display: none;
+}
+.writing-source summary svg,
+.writing-source summary strong {
+  flex: none;
+}
+.writing-source[open] svg {
+  transform: rotate(90deg);
+}
+.writing-source summary span {
+  color: var(--ce-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.writing-source[open] summary span {
+  display: none;
+}
+.writing-source pre {
+  margin: 0;
+  padding: 0 16px 12px;
+  overflow: auto;
+  max-height: 18dvh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.65;
+}
+.writing-assist .ce-field {
+  font-size: 13px;
+}
+.writing-assist .ce-textarea {
+  border-radius: 14px;
+  min-width: 0;
+}
+.writing-assist textarea {
+  font-size: 14px;
+  line-height: 1.65;
+  scrollbar-width: thin;
+}
+.writing-assist .writing-result textarea {
+  height: clamp(110px, 22dvh, 210px);
+}
+.writing-assist.ce-modal .ce-modal-body .writing-notice {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.writing-notice strong {
+  color: var(--ce-ink);
+}
+.writing-assist .actions {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.writing-assist .actions button:first-child {
+  margin-right: auto;
+}
+@media (max-width: 520px) {
+  .writing-assist.ce-modal .ce-modal-body {
+    padding: 18px 14px;
+    gap: 12px;
+  }
+  .writing-assist .ce-selector button {
+    font-size: 12px;
+    padding: 0 3px;
+  }
+  .writing-assist .actions {
+    gap: 6px;
+  }
+  .writing-assist .actions .ce-button {
+    padding: 0 10px;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .writing-assist .actions .ce-button svg {
+    display: none;
+  }
+}
