@@ -13,7 +13,9 @@ import (
 
 const draftPrefix = "omnimail."
 
-var errAppend = errors.New("未能确认草稿写入，请先刷新草稿箱，避免重复保存")
+const DraftUnconfirmed = "未能确认草稿写入，请先刷新草稿箱，避免重复保存"
+
+var errAppend = errors.New(DraftUnconfirmed)
 
 // SaveDraft appends a new MIME message. An edit never removes the previous
 // version before the server acknowledges its replacement. Warnings describe a

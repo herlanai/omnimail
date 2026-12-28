@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/herlanai/omnimail/internal/mailbox"
 	"github.com/herlanai/omnimail/internal/service"
 )
 
@@ -16,7 +17,7 @@ const (
 	sendTimeout   = 3 * time.Minute
 	receiptTTL    = 2 * time.Minute
 	receiptWait   = 8 * time.Second // Shorter than the native HTTP write timeout.
-	sendUncertain = "发送结果未确认，请先在原邮箱核实，避免重复发送"
+	sendUncertain = mailbox.SendUnconfirmed
 )
 
 type receiptQuery struct {

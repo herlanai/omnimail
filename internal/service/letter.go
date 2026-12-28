@@ -27,14 +27,19 @@ type Letter struct {
 	Attachments []mailbox.Attachment `json:"attachments,omitempty"`
 }
 type WriteInput struct {
-	Letter  *Letter `json:"letter,omitempty"`
-	Upload  string  `json:"upload,omitempty"`
-	Confirm bool    `json:"confirm,omitempty"`
+	Letter            *Letter `json:"letter,omitempty"`
+	Upload            string  `json:"upload,omitempty"`
+	Confirm           bool    `json:"confirm,omitempty"`
+	PreserveSelection bool    `json:"-"` // A CLI draft must not switch the account in the desktop window.
 }
 type Receipt struct {
 	ID      string `json:"id"`
 	Warning string `json:"warning"`
 	Error   string `json:"error"`
+}
+
+func (r Receipt) Uncertain() bool {
+	return r.Error == mailbox.SendUnconfirmed || r.Error == mailbox.DraftUnconfirmed
 }
 
 func (s *Service) Compose(ctx context.Context, r WriteInput) Receipt {
@@ -62,7 +67,9 @@ func (s *Service) uploaded(ctx context.Context, key string) *Letter {
 	}
 	return &l
 }
-func (l *Letter) validate(send bool) error {
+
+// Validate checks the local constraints without consulting the keychain or mail server.
+func (l *Letter) Validate(send bool) error {
 	if err := mailbox.ValidateInlineImages(l.HTML); err != nil {
 		return err
 	}
@@ -72,10 +79,10 @@ func (l *Letter) validate(send bool) error {
 	if send && l.To == "" {
 		return errors.New("请填写收件人邮箱地址")
 	}
-	if l.Subject == "" && strings.TrimSpace(l.Body) == "" && len(l.Attachments) == 0 {
+	if strings.TrimSpace(l.Subject) == "" && strings.TrimSpace(l.Body) == "" && len(l.Attachments) == 0 {
 		return errors.New("请先填写主题或正文")
 	}
-	if send && l.Subject == "" {
+	if send && strings.TrimSpace(l.Subject) == "" {
 		return errors.New("请填写邮件主题")
 	}
 	for _, s := range []string{l.To, l.Cc, l.Bcc} {
@@ -122,7 +129,7 @@ func (s *Service) writeWith(ctx context.Context, r WriteInput, send bool, submit
 		return Receipt{Error: transferError}
 	}
 	l.Subject = strings.TrimSpace(l.Subject)
-	if err := l.validate(send); err != nil {
+	if err := l.Validate(send); err != nil {
 		return Receipt{Error: err.Error()}
 	}
 	var edited atomic.Bool
@@ -208,7 +215,7 @@ func (s *Service) writeWith(ctx context.Context, r WriteInput, send bool, submit
 	}
 	m.Full = true
 	err := s.changeMail(a.Email, []mailbox.Message{m}, remove, func(d *store) {
-		if !send {
+		if !send && !r.PreserveSelection {
 			d.Prefs.Email = a.Email
 		}
 		// The old conversational draft is now a snapshot. Future turns must

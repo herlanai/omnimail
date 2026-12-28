@@ -8,31 +8,22 @@ import { useLocale } from "./locale"
 import "./mail-updates.css"
 
 type Arrival = Events["mail.updated"]
+type Changed = (emails?: ReadonlySet<string>) => void
 type Props = {
   accounts: Account[] | null
   busy: boolean
-  changed: (emails?: ReadonlySet<string>) => void
+  changed: Changed
+  outgoing: Changed
   open: (email: string) => void
 }
 
-export function MailUpdates({ accounts, busy, changed, open }: Props) {
-  const [arrivals, setArrivals] = useState<Arrival[]>([])
-  const enabled = accounts?.some((a) => !a.local)
-  const live = (email: string) => accounts?.some((a) => !a.local && a.email === email)
-  useEffect(() => {
-    if (arrivals.some((item) => !live(item.email))) setArrivals(arrivals.filter((item) => live(item.email)))
-  }, [accounts, arrivals])
-  const notify = useEffectEvent((event: Arrival) => {
-    if (!event || !live(event.email)) return false
-    if (Number.isSafeInteger(event.newCount) && event.newCount > 0) {
-      setArrivals((list) => {
-        const previous = list.find((item) => item.email === event.email)
-        const newCount = event.newCount + (previous?.newCount ?? 0)
-        return [{ email: event.email, newCount }, ...list.filter((item) => item !== previous)].slice(0, 3)
-      })
-    }
-    return true
-  })
+function useMailEvents<K extends "mail.updated" | "mail.outgoing">(
+  topic: K,
+  enabled: boolean,
+  changed: Changed,
+  accept: (event: Events[K]) => boolean,
+) {
+  const notify = useEffectEvent(accept)
   const update = useEffectEvent(changed)
   useEffect(() => {
     if (!enabled) return
@@ -53,8 +44,8 @@ export function MailUpdates({ accounts, busy, changed, open }: Props) {
       }, 80)
     }
     function connect() {
-      const subscription = events.on("mail.updated", (event) => {
-        if (notify(event)) schedule(event.email)
+      const subscription = events.on(topic, (event) => {
+        if (event && notify(event)) schedule(event.email)
       })
       // The stream has no replay. Reconcile the local snapshot after a gap.
       void subscription.ready.then(
@@ -77,7 +68,33 @@ export function MailUpdates({ accounts, busy, changed, open }: Props) {
       window.clearTimeout(flush)
       events.close()
     }
-  }, [enabled])
+  }, [topic, enabled])
+}
+
+export function MailUpdates({ accounts, busy, changed, outgoing, open }: Props) {
+  const [arrivals, setArrivals] = useState<Arrival[]>([])
+  const live = (email: string) => accounts?.some((a) => !a.local && a.email === email)
+  useEffect(() => {
+    if (arrivals.some((item) => !live(item.email))) setArrivals(arrivals.filter((item) => live(item.email)))
+  }, [accounts, arrivals])
+  useMailEvents("mail.updated", !!accounts?.some((a) => !a.local), changed, (event) => {
+    if (!live(event.email)) return false
+    if (Number.isSafeInteger(event.newCount) && event.newCount > 0) {
+      setArrivals((list) => {
+        const previous = list.find((item) => item.email === event.email)
+        const newCount = event.newCount + (previous?.newCount ?? 0)
+        return [{ email: event.email, newCount }, ...list.filter((item) => item !== previous)].slice(0, 3)
+      })
+    }
+    return true
+  })
+  useMailEvents(
+    "mail.outgoing",
+    !!accounts?.length,
+    outgoing,
+    ({ email, folder }) =>
+      (folder === "drafts" || folder === "sent") && !!accounts?.some((a) => a.email === email),
+  )
   if (!arrivals.length) return null
   return (
     <div className="mail-alerts" role="status">

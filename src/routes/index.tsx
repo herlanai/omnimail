@@ -101,8 +101,7 @@ function App() {
   const busy = !!pending || writing
   const outbox = useOutbox(({ id, from }) => {
     if (id && chat?.email === from && chat.messageId === id) setChat((c) => (c === chat ? null : c))
-    setOutgoingVersions((v) => ({ ...v, [from]: (v[from] ?? 0) + 1 }))
-    void refreshCounts()
+    outgoingChanged(new Set([from]))
   })
   const unfinished = dirty || outbox.items.some((item) => item.phase !== "sent")
   useEffect(() => {
@@ -130,6 +129,17 @@ function App() {
 
   function mailChanged(emails?: ReadonlySet<string>) {
     if (account && (!emails || emails.has(account.email))) setCacheVersion((v) => v + 1)
+    void refreshCounts()
+  }
+  function outgoingChanged(emails?: ReadonlySet<string>) {
+    // Sending can update both Sent and Drafts. Re-read only the local snapshot
+    // for the affected accounts, without touching the active editor or sender.
+    const owners = emails ?? state?.accounts?.map((a) => a.email) ?? []
+    setOutgoingVersions((versions) => {
+      const next = { ...versions }
+      for (const email of owners) next[email] = (next[email] ?? 0) + 1
+      return next
+    })
     void refreshCounts()
   }
   function openedInboxMessage(email: string) {
@@ -767,6 +777,7 @@ function App() {
             accounts={state.accounts}
             busy={busy}
             changed={mailChanged}
+            outgoing={outgoingChanged}
             open={(email) => {
               setAlertInbox({ email, key: Date.now() })
               openFolder("inbox")

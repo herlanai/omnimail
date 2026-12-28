@@ -17,6 +17,8 @@ import (
 	"github.com/emersion/go-smtp"
 )
 
+const SendUnconfirmed = "发送结果未确认，请先在原邮箱核实，避免重复发送"
+
 var (
 	errSMTP     = errors.New("无法建立安全的 SMTP 连接，请检查服务器、端口和 TLS 设置")
 	errSMTPAuth = errors.New("SMTP 验证失败，请检查发件账号、授权码及 SMTP 服务是否开启")
@@ -112,7 +114,7 @@ func Send(ctx context.Context, a Account, m Message) (Message, error) {
 		if errors.As(err, &reply) {
 			return Message{}, errors.New("SMTP 服务器拒绝提交，请检查收件地址和邮箱发送限制")
 		}
-		return Message{}, errors.New("发送结果未确认，请先在原邮箱核实，避免重复发送")
+		return Message{}, errors.New(SendUnconfirmed)
 	}
 	m.Preview, m.ID = preview(m.Body), "sent-"+id
 	if a.Protocol != "pop3" && !strings.EqualFold(a.SMTPHost, "smtp.gmail.com") {

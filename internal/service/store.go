@@ -111,10 +111,23 @@ type Service struct {
 }
 
 func New(dir string, desktop bool) (*Service, error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	s := &Service{}
+	if err := s.Open(dir, desktop); err != nil {
 		return nil, err
 	}
-	s := &Service{dir: dir, desktop: desktop, accountsChanged: make(chan struct{}, 1)}
+	return s, nil
+}
+
+// Open initializes a fresh service before its first request. Desktop RPCs
+// bind to the receiver before OmniGo determines which instance will run.
+func (s *Service) Open(dir string, desktop bool) error {
+	if s.dir != "" {
+		return errors.New("OmniMail service already open")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	s.dir, s.desktop, s.accountsChanged = dir, desktop, make(chan struct{}, 1)
 	var old struct {
 		*store
 		Messages   map[string][]mailbox.Message
@@ -127,34 +140,34 @@ func New(dir string, desktop bool) (*Service, error) {
 			s.data = example(time.Now())
 			old.Messages = s.data.Messages
 		} else if err != nil {
-			return nil, err
+			return err
 		} else if err := s.loadAccounts(""); err != nil {
-			return nil, err
+			return err
 		}
 	} else if err != nil {
-		return nil, err
+		return err
 	} else if err = json.Unmarshal(data, &old); err != nil {
-		return nil, err
+		return err
 	} else if old.AccountSet != "" {
 		if err := s.loadAccounts(old.AccountSet); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if len(s.data.Accounts) == 0 || s.data.Servers == nil || old.Messages == nil && s.data.CacheIDs == nil {
-		return nil, errors.New("无效的邮箱配置")
+		return errors.New("无效的邮箱配置")
 	}
 	if err := s.initMail(old.Messages); err != nil {
-		return nil, err
+		return err
 	}
 	// Pre-SQLite mail migration publishes the workspace in initMail. The
 	// intermediate layout already had mail databases but still used JSON
 	// for the accounts, so it needs only the configuration migration.
 	if old.Messages == nil && old.AccountSet == "" {
 		if err := s.saveWorkspace(s.data); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return s, nil
+	return nil
 }
 
 func id() string {

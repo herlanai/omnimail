@@ -249,6 +249,11 @@ type Wire34 = {
 
 type Wire35 = {
   "email": string;
+  "folder": string;
+};
+
+type Wire36 = {
+  "email": string;
   "newCount": number;
 };
 
@@ -277,5 +282,6 @@ export type Services = {
 };
 
 export type Events = {
-  "mail.updated": Wire35;
+  "mail.outgoing": Wire35;
+  "mail.updated": Wire36;
 };

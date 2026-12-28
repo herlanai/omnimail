@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-OmniMail 是一个从对话开始的 macOS 邮件客户端。用中文或英文说出收件人、主题、正文要点和发件邮箱，OmniMail 会把草稿写入对应邮箱。**对话只起草和修改邮件，发送需要你在编辑器中单独确认。**
+OmniMail 是一个从对话开始的 macOS 邮件客户端。用中文或英文说出收件人、主题、正文要点和发件邮箱，OmniMail 会把草稿写入对应邮箱。在桌面端发送前，需要你在编辑器中确认。也可以[通过 CLI 让 Codex 发邮件](#通过-cli-让-codex-发邮件)。
 
 界面默认跟随系统语言。中文环境显示简体中文，其他环境显示英文。可在「设置 → 邮箱账号 → 界面语言」固定为简体中文或 English。
 
@@ -41,6 +41,40 @@ OmniMail 是一个从对话开始的 macOS 邮件客户端。用中文或英文�
 确认后，信封飞出，邮件在后台发送。你可以继续读信或写下一封，请在看到发送结果前保持 OmniMail 运行。发送失败时，点「重新编辑」可在本次会话中恢复正文和附件。若发送结果待核实，请先在原邮箱确认，OmniMail 不会自动重发。
 
 更新远程草稿时，OmniMail 先保存新版，再移除符合安全替换条件的旧版。第三方草稿或服务器缺少 UIDPLUS 支持时会保留原件并提示。
+
+## 通过 CLI 让 Codex 发邮件
+
+应用内置 CLI。无论窗口是否打开，都使用桌面端已配置的账号、系统钥匙串和本地邮件数据库。升级时请先退出旧版。安装后可以在终端运行以下命令。已打包的源码目录也可直接用 `./build/omnimail`。
+
+```sh
+omnimail=/Applications/OmniMail.app/Contents/MacOS/OmniMail
+"$omnimail" --help
+"$omnimail" accounts
+```
+
+可以把可执行文件的完整路径交给 Codex。如果调用工具的 PATH 已包含 `~/.local/bin`，依次执行一次 `mkdir -p ~/.local/bin` 和 `ln -s "$omnimail" ~/.local/bin/omnimail`，之后就能直接用 `omnimail`。请仅授权可信工具执行命令。能够访问当前账号的本机程序传入 `--confirm` 即可发信，桌面端不会再次弹窗。
+
+从账号列表中选择 `canSend` 为 `true` 的发件邮箱，替换示例地址。下面的命令只在本地检查邮件，不保存草稿，也不会连接 SMTP。
+
+```sh
+"$omnimail" send --json --dry-run <<'JSON'
+{"from":"me@example.org","to":"alex@example.org","subject":"周五评审","body":"周五下午三点方便吗？"}
+JSON
+```
+
+明确授权发送后，让 Codex 把核对过的同一份 JSON 传给 `send --json --confirm`。如果想先在 OmniMail 里审阅，可以用 `draft --json`。每次写入都会新建邮件，要发送已经保存的草稿，请在编辑器中打开它。
+
+也可以直接使用参数。`--body-file` 接受 UTF-8 文本文件路径，填 `-` 时从标准输入读取纯文本。
+
+```sh
+"$omnimail" draft --from me@example.org --to alex@example.org \
+  --subject "周五评审" --body-file notes.txt --attach agenda.pdf
+```
+
+- 推荐让模型通过标准输入传递一个 UTF-8 JSON 对象，避免正文进入进程参数。`from`、`to`、`cc`、`bcc`、`subject` 和 `body` 使用字符串，`attachments` 是已获授权的本地文件路径数组。确认参数必须独立传递。无需提供密码或 API 密钥。
+- 必须指定 `from`，发送时还需 `to` 和 `subject`。多个地址用英文逗号分隔，也可以重复传入 `--to`、`--cc` 和 `--bcc`。纯文本正文上限为 256 KiB。可重复使用 `--attach`，最多 20 个附件，合计不超过 5 MiB。
+- 标准输出返回一条 JSON 结果。退出码 0 包括 `accounts`、`validated`、`draft_saved`、`simulated` 和 `submitted`。只有 `submitted` 表示 SMTP 服务器已接收邮件。出现已发送副本保存警告时无需重发。示例邮箱返回 `simulated`，只在本机模拟。
+- 退出码 1 表示账号、工作区或执行出错，2 表示输入无效或缺少确认，3 表示结果待核实。若收到 `unknown` 或没有收到回执，请先核对原邮箱，避免重复发送。
 
 ## 阅读与整理
 
@@ -83,7 +117,7 @@ POP3 自动收信、打开或手动刷新收件箱时，每批最多收取 50 �
 
 ## 写作模型与数据
 
-OmniMail 使用 [OmniX](https://github.com/herlanai/omnix) 运行 AI 任务。每次请求使用独立的内存会话，模型只能返回文字。发送由独立的 OmniX 工具执行，必须先在编辑器中确认，发送时不会再把邮件提交给模型。
+OmniMail 使用 [OmniX](https://github.com/herlanai/omnix) 运行 AI 任务。每次请求使用独立的内存会话，模型只能返回文字。发送由独立的 OmniX 工具执行。你可以在编辑器中确认，也可以在 CLI 中显式传入 `--confirm`。发送时不会再把邮件提交给模型。
 
 对话默认使用本机中英文规则和模板，无需密钥。打开「设置 → 写作模型」，表单默认填入 DeepSeek 服务地址 `https://api.deepseek.com` 和模型名称 `deepseek-flash`。输入 DeepSeek API 密钥并保存即可启用，也可改用其他兼容 OpenAI Chat Completions 的服务。本机可用 `http://127.0.0.1:端口/v1`，远程服务需 HTTPS。
 

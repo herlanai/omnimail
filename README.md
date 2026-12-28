@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-OmniMail is a macOS email client that opens in chat. Tell it who you're writing to, what you want to say, and which account to use. OmniMail saves the message in that account's Drafts folder. You can revise it in chat. **Sending always requires your confirmation in the editor.**
+OmniMail is a macOS email client that opens in chat. Tell it who you're writing to, what you want to say, and which account to use. OmniMail saves the message in that account's Drafts folder. You can revise it in chat. Confirm delivery in the editor or use the [CLI with Codex](#cli-for-codex-and-other-tools) to send a message from the terminal.
 
 The interface follows your system language by default. It uses Simplified Chinese on Chinese-language systems and English elsewhere. To override this, open **Settings → Mail accounts → Language**.
 
@@ -49,6 +49,40 @@ After confirmation the envelope flies out and you can keep working. Leave OmniMa
 
 When you update a remote draft, OmniMail saves the new version first. It removes the earlier version only when it can safely identify and replace it. For drafts created by other clients or servers without UIDPLUS support, OmniMail keeps the original and shows a notice.
 
+## CLI for Codex and other tools
+
+The app includes a CLI. It works with the window open or closed and uses the same accounts, keychain and local mail databases. Quit any older version before using the new binary. After installation, run the commands below in a terminal. From a packaged checkout, you can use `./build/omnimail` instead.
+
+```sh
+omnimail=/Applications/OmniMail.app/Contents/MacOS/OmniMail
+"$omnimail" --help
+"$omnimail" accounts
+```
+
+Give Codex the full executable path. To make the shorter command available to tools with `~/.local/bin` on their PATH, run `mkdir -p ~/.local/bin` and `ln -s "$omnimail" ~/.local/bin/omnimail` once. Only grant execution access to trusted tools. A local caller with access to your account can submit mail with `--confirm` without another dialog.
+
+Select a sender with `canSend: true` and replace the example addresses. This command validates a message locally without saving it or contacting SMTP.
+
+```sh
+"$omnimail" send --json --dry-run <<'JSON'
+{"from":"me@example.org","to":"alex@example.org","subject":"Friday review","body":"Does 3 pm work for you?"}
+JSON
+```
+
+To send, have the caller pass the same reviewed JSON to `send --json --confirm` after explicit authorization. For a draft to review in OmniMail, use `draft --json`. Each command creates a new message. To send an existing saved draft, open it in the editor.
+
+You can also pass flags directly. Use `--body-file -` for plain text on stdin or a filename for a UTF-8 file.
+
+```sh
+"$omnimail" draft --from me@example.org --to alex@example.org \
+  --subject "Friday review" --body-file notes.txt --attach agenda.pdf
+```
+
+- For agents, pass one UTF-8 JSON object on stdin to keep private text out of process arguments. Use strings for `from`, `to`, `cc`, `bcc`, `subject` and `body`, and an array of approved local paths for `attachments`. Keep authorization outside JSON. Never pass credentials.
+- Always specify `from`. Sending also requires `to` and `subject`. Separate addresses with commas or repeat `--to`, `--cc` and `--bcc`. Plain text supports 256 KiB. Repeat `--attach` for up to 20 files totaling 5 MiB.
+- Read the single JSON result from stdout. Exit code 0 covers `accounts`, `validated`, `draft_saved`, `simulated` and `submitted`. Only `submitted` means SMTP accepted the message. A warning about the Sent copy does not require another submission. Demo accounts return `simulated` and deliver nothing externally.
+- Exit code 1 indicates an account, workspace or operation error. Code 2 indicates invalid input or missing confirmation. Code 3 means the outcome is uncertain. If you see `unknown` or lose the response, check the original mailbox before retrying.
+
 ## Read and organize mail
 
 Open **AI assistant** in the reading toolbar to draft a reply, summarize the message or extract action items. You can give the assistant instructions such as “Ask if we can meet at 2 pm instead.” Preview the reply and choose **Open in editor** to edit it above the quoted original. OmniMail fills in the recipient and subject locally. You can also copy the summary or action items without creating a draft.
@@ -91,7 +125,7 @@ Automatic POP3 checks and manual Inbox refreshes each download up to 50 new mess
 
 ## Writing models and data
 
-[OmniX](https://github.com/herlanai/omnix) runs model tasks inside OmniMail. Each request gets a separate in-memory agent session. The model can return text only. A separate OmniX tool handles delivery after you confirm in the editor. It does not send the message to the model again.
+[OmniX](https://github.com/herlanai/omnix) runs model tasks inside OmniMail. Each request gets a separate in-memory agent session. The model can return text only. A separate OmniX tool handles delivery after you confirm in the editor or pass `--confirm` to the CLI. It does not send the message to the model again.
 
 Chat uses local English and Chinese rules and templates by default, with no API key required. For AI writing, replies, summaries and translation, open **Settings → Writing model**. The form defaults to DeepSeek (`https://api.deepseek.com`, `deepseek-flash`). Enter your DeepSeek API key and save, or enter the URL, model ID and credentials for another OpenAI Chat Completions-compatible service. Local services can use `http://127.0.0.1:<port>/v1`. Remote services require HTTPS.
 

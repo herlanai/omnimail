@@ -38,7 +38,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.herlanai.omnimail</string>
   <key>CFBundleName</key><string>OmniMail</string>
   <key>CFBundleDisplayName</key><string>OmniMail</string>
-  <key>CFBundleVersion</key><string>13</string>
+  <key>CFBundleVersion</key><string>14</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
   <key>CFBundleShortVersionString</key><string>$version</string>
@@ -63,6 +63,10 @@ if [[ -e build/OmniMail.app ]]; then
 fi
 mv "$app" build/OmniMail.app
 echo "$PWD/build/OmniMail.app"
+if [[ ! -e build/omnimail && ! -L build/omnimail ]]; then
+  ln -s OmniMail.app/Contents/MacOS/OmniMail build/omnimail
+fi
+build/OmniMail.app/Contents/MacOS/OmniMail --help >/dev/null
 if [[ ${1:-} == "--app" ]]; then
   exit 0
 fi

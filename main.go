@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/herlanai/omnigo"
 	"github.com/herlanai/omnigo/omniweb"
 	brand "github.com/herlanai/omnimail/assets"
+	"github.com/herlanai/omnimail/internal/mailcli"
 	"github.com/herlanai/omnimail/internal/notify"
 	"github.com/herlanai/omnimail/internal/service"
 )
@@ -28,11 +30,17 @@ import (
 var client embed.FS
 
 type bindings struct {
-	web     *omniweb.Router
-	events  *omniweb.Events
-	outbox  *outbox
-	publish func(service.MailUpdate) (omniweb.EventDelivery, error)
-	desktop []omnigo.Registration
+	web      *omniweb.Router
+	events   *omniweb.Events
+	outbox   *outbox
+	publish  func(service.MailUpdate) (omniweb.EventDelivery, error)
+	outgoing func(outgoingUpdate) (omniweb.EventDelivery, error)
+	desktop  []omnigo.Registration
+}
+
+type outgoingUpdate struct {
+	Email  string `json:"email"`
+	Folder string `json:"folder"`
 }
 
 func bind[I, O any](b *bindings, name string, fn func(context.Context, I) O) {
@@ -55,6 +63,10 @@ func register(ctx context.Context, s *service.Service) *bindings {
 		panic(err)
 	}
 	b.publish = publish
+	b.outgoing, err = omniweb.RegisterEvent[outgoingUpdate](b.events, "mail.outgoing", "")
+	if err != nil {
+		panic(err)
+	}
 	bind(b, "app.state", s.State)
 	bind(b, "app.preferences", s.Preferences)
 	bind(b, "contact.update", s.Contact)
@@ -89,8 +101,43 @@ func register(ctx context.Context, s *service.Service) *bindings {
 }
 
 func main() {
+	// Dispatch before entering OmniGo. Never forward a command line containing
+	// private mail to the window launcher or start the inbox monitor for a CLI.
+	if len(os.Args) > 1 && (!strings.HasPrefix(os.Args[1], "-") || os.Args[1] == "--help" || os.Args[1] == "-h") {
+		dir, _ := dataDir(false)
+		os.Exit(mailcli.Run(context.Background(), dir, os.Args[1:], os.Stdin, os.Stdout))
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func dataDir(web bool) (string, error) {
+	if dir := os.Getenv("OMNIMAIL_DATA_DIR"); dir != "" {
+		return dir, nil
+	}
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, "OmniMail")
+	if web {
+		dir = filepath.Join(dir, "Preview")
+	}
+	return dir, nil
+}
+
+func (b *bindings) cliHandler(s *service.Service) func(context.Context, mailcli.Request) mailcli.Result {
+	return func(ctx context.Context, req mailcli.Request) mailcli.Result {
+		result := mailcli.Execute(ctx, s, req)
+		if result.OK && result.ID != "" {
+			folder := "sent"
+			if req.Command == "draft" {
+				folder = "drafts"
+			}
+			_, _ = b.outgoing(outgoingUpdate{Email: result.From, Folder: folder})
+		}
+		return result
 	}
 }
 
@@ -110,6 +157,9 @@ func run() error {
 	contracts := flag.Bool("contracts", false, "generate TypeScript contracts only")
 	reader := flag.Bool("reader", false, "open an isolated read-only message")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments, use --help for mail commands")
+	}
 	if *reader {
 		return runReader()
 	}
@@ -122,26 +172,43 @@ func run() error {
 		return os.WriteFile("src/services.gen.ts", data, 0644)
 	}
 
-	dir := os.Getenv("OMNIMAIL_DATA_DIR")
-	if dir == "" {
-		root, err := os.UserConfigDir()
-		if err != nil {
-			return err
-		}
-		dir = filepath.Join(root, "OmniMail")
-		if *web {
-			dir = filepath.Join(dir, "Preview")
-		}
-	}
-	s, err := service.New(dir, !*web)
+	dir, err := dataDir(*web)
 	if err != nil {
 		return err
 	}
+	// Bind RPCs first, but open the workspace only in the instance that wins
+	// OmniGo's launch handoff. Hold its lock until all background writes finish.
+	s := &service.Service{}
 	ctx, cancel := context.WithCancel(context.Background())
 	b := register(ctx, s)
 	defer b.events.Close()
+	var session *mailcli.Session
+	defer func() {
+		if session != nil {
+			session.Close()
+		}
+	}()
+	var watcher sync.WaitGroup
+	watch := func() { watcher.Go(func() { s.Watch(ctx) }) }
+	defer watcher.Wait()
 	defer b.outbox.wait()
 	defer cancel()
+	start := func(context.Context) error {
+		owner, err := mailcli.Acquire(dir)
+		if err != nil {
+			return err
+		}
+		session = owner
+		if err := s.Open(dir, !*web); err != nil {
+			return err
+		}
+		if err := session.Serve(ctx, b.cliHandler(s)); err != nil {
+			// Retain the lock even if IPC is unavailable. The window can still
+			// operate, and a second process cannot write over the workspace.
+			log.Printf("OmniMail CLI unavailable: %v", err)
+		}
+		return nil
+	}
 	s.OnMail = func(update service.MailUpdate) {
 		_, _ = b.publish(update)
 		if !*web && update.NewCount > 0 && !update.Prefs.MuteNotifications {
@@ -153,17 +220,21 @@ func run() error {
 		return err
 	}
 	if *web {
-		go s.Watch(ctx)
+		if err := start(ctx); err != nil {
+			return err
+		}
+		watch()
 		return serve(b, assets, *port, *dev)
 	}
 	return omnigo.Run(omnigo.Options{
 		Name: "OmniMail", Assets: assets, Icon: brand.AppIcon,
+		Services:       []omnigo.Service{{ID: "omnimail.workspace", Start: start}},
 		SingleInstance: &omnigo.SingleInstanceOptions{ID: "com.herlanai.omnimail"},
 		Window: mailWindow(omnigo.WindowOptions{
 			URL: "/", Width: 1280, Height: 820, MinWidth: 780, MinHeight: 560,
 		}),
 		Registrations: b.desktop, Events: b.events,
-		OnReady: func(*omnigo.Application) { go s.Watch(ctx) },
+		OnReady: func(*omnigo.Application) { watch() },
 	})
 }
 

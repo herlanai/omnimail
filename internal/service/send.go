@@ -46,7 +46,7 @@ func (s *Service) markDraftEdits(email string, put []mailbox.Message) {
 	}
 }
 
-// runSend is private to a single UI submission. Never register this tool with
+// runSend is private to a single confirmed submission. Never register this tool with
 // the chat agent. Only the closure sees the letter, upload key and receipt.
 func runSend(ctx context.Context, confirmed bool, submit func(context.Context) Receipt) Receipt {
 	pipeline := tools.NewPipeline().UsePre(tools.PreDecisionMiddleware(
@@ -81,5 +81,5 @@ func runSend(ctx context.Context, confirmed bool, submit func(context.Context) R
 	}
 	// A panic caught by the pipeline may contain private data, or may have
 	// happened after SMTP accepted DATA. Never surface it or retry here.
-	return Receipt{Error: "发送结果未确认，请先在原邮箱核实，避免重复发送"}
+	return Receipt{Error: mailbox.SendUnconfirmed}
 }
