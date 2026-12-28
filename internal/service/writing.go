@@ -6,7 +6,7 @@ import (
 	"github.com/herlanai/omnimail/internal/compose"
 )
 
-// WritingInput intentionally contains only editor text. No account, envelope,
+// WritingInput contains only editor or reader text. No account, envelope,
 // attachment, or conversation identifier is needed for a preview.
 type WritingInput struct {
 	Body        string `json:"body"`
@@ -20,8 +20,7 @@ type WritingResult struct {
 	Error string `json:"error"`
 }
 
-// Writing returns a proposed Markdown body for review. Applying it is an
-// explicit editor action. This method never commits a draft or changes history.
+// Writing returns a preview. This method never commits a draft or changes history.
 func (s *Service) Writing(ctx context.Context, r WritingInput) WritingResult {
 	cfg, err := s.model(s.read().Model)
 	if err != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
 	"flag"
 	"fmt"
@@ -10,11 +11,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/herlanai/omnigo"
 	"github.com/herlanai/omnigo/omniweb"
 	brand "github.com/herlanai/omnimail/assets"
+	"github.com/herlanai/omnimail/internal/notify"
 	"github.com/herlanai/omnimail/internal/service"
 )
 
@@ -26,6 +29,9 @@ var client embed.FS
 
 type bindings struct {
 	web     *omniweb.Router
+	events  *omniweb.Events
+	outbox  *outbox
+	publish func(service.MailUpdate) (omniweb.EventDelivery, error)
 	desktop []omnigo.Registration
 }
 
@@ -42,16 +48,18 @@ type ReaderRequest struct {
 	English bool              `json:"english"`
 }
 
-func register(s *service.Service) *bindings {
-	b := &bindings{web: omniweb.NewRouter(0, 0)}
+func register(ctx context.Context, s *service.Service) *bindings {
+	b := &bindings{web: omniweb.NewRouter(0, 0), events: omniweb.NewEvents(), outbox: newOutbox(ctx, s.Send)}
+	publish, err := omniweb.RegisterEvent[service.MailUpdate](b.events, "mail.updated", "")
+	if err != nil {
+		panic(err)
+	}
+	b.publish = publish
 	bind(b, "app.state", s.State)
 	bind(b, "app.preferences", s.Preferences)
 	bind(b, "contact.update", s.Contact)
 	bind(b, "account.connect", s.Connect)
 	bind(b, "account.test", s.TestAccount)
-	bind(b, "google.configure", s.ConfigureGoogle)
-	bind(b, "google.connect", s.ConnectGoogle)
-	bind(b, "google.cancel", s.CancelGoogle)
 	bind(b, "account.remove", s.Disconnect)
 	bind(b, "model.configure", s.Configure)
 	bind(b, "mail.list", s.List)
@@ -69,7 +77,8 @@ func register(s *service.Service) *bindings {
 	bind(b, "mail.chat", s.Chat)
 	bind(b, "mail.save", s.Save)
 	bind(b, "mail.compose", s.Compose)
-	bind(b, "mail.send", s.Send)
+	bind(b, "mail.send", b.outbox.start)
+	bind(b, "mail.receipt", b.outbox.receipt)
 	bind(b, "mail.writing", s.Writing)
 	bind(b, "mail.action", s.Action)
 	bind(b, "mail.upload", s.Upload)
@@ -105,7 +114,8 @@ func run() error {
 		return runReader()
 	}
 	if *contracts {
-		data, err := omniweb.GenerateTypeScript(register(&service.Service{}).web)
+		b := register(context.Background(), &service.Service{})
+		data, err := omniweb.GenerateTypeScriptWithEvents(b.web, b.events)
 		if err != nil {
 			return err
 		}
@@ -127,13 +137,24 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	b := register(s)
+	ctx, cancel := context.WithCancel(context.Background())
+	b := register(ctx, s)
+	defer b.events.Close()
+	defer b.outbox.wait()
+	defer cancel()
+	s.OnMail = func(update service.MailUpdate) {
+		_, _ = b.publish(update)
+		if !*web && update.NewCount > 0 && !update.Prefs.MuteNotifications {
+			go notifyMail(ctx, update)
+		}
+	}
 	assets, err := fs.Sub(client, "dist/client")
 	if err != nil {
 		return err
 	}
 	if *web {
-		return serve(b.web, assets, *port, *dev)
+		go s.Watch(ctx)
+		return serve(b, assets, *port, *dev)
 	}
 	return omnigo.Run(omnigo.Options{
 		Name: "OmniMail", Assets: assets, Icon: brand.AppIcon,
@@ -141,17 +162,18 @@ func run() error {
 		Window: mailWindow(omnigo.WindowOptions{
 			URL: "/", Width: 1280, Height: 820, MinWidth: 780, MinHeight: 560,
 		}),
-		Registrations: b.desktop,
+		Registrations: b.desktop, Events: b.events,
+		OnReady: func(*omnigo.Application) { go s.Watch(ctx) },
 	})
 }
 
-func serve(router *omniweb.Router, assets fs.FS, port int, dev bool) error {
+func serve(b *bindings, assets fs.FS, port int, dev bool) error {
 	host := fmt.Sprintf("127.0.0.1:%d", port)
 	origins := []string{"http://" + host}
 	if dev {
 		origins = append(origins, "http://127.0.0.1:5186")
 	}
-	api, err := omniweb.NewHTTP(router, omniweb.HTTPOptions{Host: host, Origins: origins})
+	api, err := omniweb.NewHTTP(b.web, omniweb.HTTPOptions{Host: host, Origins: origins, Events: b.events})
 	if err != nil {
 		return err
 	}
@@ -166,4 +188,25 @@ func serve(router *omniweb.Router, assets fs.FS, port int, dev bool) error {
 	}
 	log.Printf("OmniMail http://%s", host)
 	return (&http.Server{Addr: host, Handler: mux, ReadHeaderTimeout: 5 * time.Second}).ListenAndServe()
+}
+
+func notifyMail(ctx context.Context, u service.MailUpdate) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	title := "1 new email"
+	lang := u.Prefs.Language
+	if lang == "zh" || (lang != "en" && notify.ChineseLocale()) {
+		title = fmt.Sprintf("收到 %d 封新邮件", u.NewCount)
+	} else if u.NewCount != 1 {
+		title = fmt.Sprintf("%d new emails", u.NewCount)
+	}
+	sender := u.Latest.FromName
+	if sender == "" {
+		sender = u.Latest.From
+	}
+	content := strings.Join(strings.Fields(sender+" "+u.Latest.Subject), " ")
+	id := fmt.Sprintf("mail-%x", sha256.Sum256([]byte(u.Email+"\x00"+u.Latest.ID)))
+	if err := notify.Show(ctx, id, title, u.Email, content); err != nil && ctx.Err() == nil {
+		log.Printf("OmniMail notification: %v", err)
+	}
 }

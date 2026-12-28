@@ -17,6 +17,7 @@ export type Session = {
   select: (email: string) => void
 }
 const api = new OmniWebClient<Services>()
+export const unconfirmedSend = "发送结果未确认，请先在原邮箱核实，避免重复发送"
 export async function call<K extends keyof Services>(
   method: K,
   input: Services[K]["input"],
@@ -24,13 +25,14 @@ export async function call<K extends keyof Services>(
   let result: Services[K]["output"]
   try {
     result = await api.call(method, input, {
-      timeoutMs: method === "google.connect" ? 420000 : method === "mail.send" ? 180000 : 105000,
+      timeoutMs:
+        method === "mail.send" || method === "account.connect" || method === "account.test" ? 180000 : 105000,
     })
   } catch (e) {
     if (e instanceof OmniWebError && e.code === "too_large") {
       throw new Error("邮件内容过长，请精简后再试。")
     }
-    if (method === "mail.send") throw new Error("发送结果未确认，请先在原邮箱核实，避免重复发送")
+    if (method === "mail.send" || method === "mail.receipt") throw new Error(unconfirmedSend)
     throw new Error("与 OmniMail 的连接已中断，请检查服务后重试。若刚刚写信，请先查看草稿箱。")
   }
   if ("error" in result && result.error) throw new Error(result.error)
@@ -45,17 +47,27 @@ export function getError(error: unknown) {
 
 // Keep normal letters on the typed RPC path. Split large payloads into chunks
 // below OmniGo's native request limit, including JSON and base64 overhead.
-export async function writeLetter(letter: Letter, send: boolean) {
-  const method = send ? "mail.send" : "mail.compose"
+async function prepareLetter(letter: Letter) {
   const bytes = new TextEncoder().encode(JSON.stringify(letter))
-  if (bytes.length < 55_000) return call(method, { letter, confirm: send })
+  if (bytes.length < 55_000) return { letter }
   let key = ""
   const size = 42 * 1024
   for (let offset = 0; offset < bytes.length; offset += size) {
     const data = btoa(String.fromCharCode(...bytes.subarray(offset, offset + size)))
     key = (await call("mail.upload", { key, offset, data })).key
   }
-  return call(method, { upload: key, confirm: send })
+  return { upload: key }
+}
+
+export async function writeLetter(letter: Letter, send: boolean) {
+  const input = await prepareLetter(letter)
+  if (!send) return call("mail.compose", input)
+  // Only the first call can submit mail. Subsequent requests just wait for
+  // this job's receipt, even when SMTP takes longer than the desktop RPC limit.
+  let receipt = await call("mail.send", { ...input, confirm: true })
+  while (receipt.job) receipt = await call("mail.receipt", { job: receipt.job })
+  if (!receipt.id) throw new Error(unconfirmedSend)
+  return receipt
 }
 
 export async function readMessage(input: Services["mail.read"]["input"]): Promise<Message | undefined> {

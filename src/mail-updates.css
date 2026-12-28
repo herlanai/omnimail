@@ -1,0 +1,60 @@
+.mail-alerts {
+  position: fixed;
+  z-index: 5;
+  top: var(--bar);
+  right: clamp(14px, 2.4vw, 32px);
+  width: min(300px, calc(100vw - 28px));
+  display: grid;
+  gap: 12px;
+  pointer-events: none;
+}
+.mail-alerts .mail-alert {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 22px;
+  background: var(--ce-key);
+  box-shadow: var(--ce-rim), var(--ce-floating);
+}
+.mail-alert-open {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  text-align: start;
+  padding: 5px;
+  gap: 12px;
+  border-radius: 16px;
+}
+.mail-alert-open:enabled:hover {
+  background: var(--ce-recess);
+}
+.mail-alert-open > svg {
+  width: 38px;
+  height: 38px;
+  padding: 9px;
+  border-radius: 50%;
+  color: light-dark(#4e719e, #b4d2f5);
+  background: var(--ce-socket);
+  box-shadow: var(--ce-tiny-inset);
+}
+.mail-alert-open > span {
+  min-width: 0;
+}
+.mail-alert-open strong {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-weight: 600;
+}
+.mail-alert-open small {
+  display: block;
+  color: var(--ce-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

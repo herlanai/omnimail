@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/herlanai/omnimail/internal/mailbox"
@@ -17,8 +18,9 @@ type ActionInput struct {
 }
 
 const (
-	staleMessage  = "这封邮件已变更或不属于当前邮箱，请刷新列表后重试"
-	invalidAction = "当前文件夹不支持此操作"
+	staleMessage   = "这封邮件已变更或不属于当前邮箱，请刷新列表后重试"
+	invalidAction  = "当前文件夹不支持此操作"
+	actionCanceled = "操作已取消，请刷新后重试"
 )
 
 // Feo-style local views. Newsletter senders alone are not a signal for ads,
@@ -71,6 +73,10 @@ func physicalFolder(view string) string {
 func (d store) inView(email, view string, m mailbox.Message) bool {
 	switch view {
 	case "starred":
+		// IMAP Starred is a separate view with folder-scoped UIDs.
+		if server, ok := d.Servers[email]; ok && protocol(server) == "imap" {
+			return m.Folder == "starred" && m.Starred
+		}
 		return m.Starred && m.Folder != "trash" && m.Folder != "junk"
 	case "inbox", "promotions", "subscriptions":
 		return m.Folder == "inbox" && d.inboxCategory(email, m) == view
@@ -103,20 +109,64 @@ func (d *store) classify(email, id, category string) {
 }
 
 func (s *Service) Action(ctx context.Context, r ActionInput) Status {
-	s.write.Lock()
-	defer s.write.Unlock()
+	return s.actionWith(ctx, r, mailbox.Action)
+}
+
+// Queue read/unread in arrival order, including a manual unread immediately
+// after opening mail. Other messages never wait for this IMAP session.
+func (s *Service) queueReadFlag(ctx context.Context, account, message string) func() {
+	key := [2]string{account, message}
+	done := make(chan struct{})
+	release := func() {
+		close(done)
+		s.readFlags.CompareAndDelete(key, done)
+	}
+	if previous, ok := s.readFlags.Swap(key, done); ok {
+		prev := previous.(chan struct{})
+		select {
+		case <-prev:
+		case <-ctx.Done():
+			// Cancel this waiter without letting the next one overtake prev.
+			go func() { <-prev; release() }()
+			return nil
+		}
+	}
+	return release
+}
+
+func (s *Service) actionWith(ctx context.Context, r ActionInput, apply func(context.Context, mailbox.Account, string, string, string) error) Status {
 	if ctx.Err() != nil {
-		return Status{"操作已取消，请刷新后重试"}
+		return Status{actionCanceled}
+	}
+	source := physicalFolder(r.Folder)
+	if r.ID == "" || len(r.ID) > 256 || source == "" {
+		return Status{staleMessage}
 	}
 	d := s.read()
 	a, ok := d.account(r.Email)
 	if !ok {
 		return Status{missingAccount}
 	}
-	source := physicalFolder(r.Folder)
-	if r.ID == "" || len(r.ID) > 256 || source == "" {
-		return Status{staleMessage}
+	local := d.localMail(a)
+	remoteRead := !local && (r.Action == "read" || r.Action == "unread")
+	if remoteRead {
+		release := s.queueReadFlag(ctx, d.secretID(a.Email), r.ID)
+		if release == nil {
+			return Status{actionCanceled}
+		}
+		defer release()
+	} else {
+		s.write.Lock()
+		defer s.write.Unlock()
 	}
+	now := s.read()
+	if !sameAccount(d, now, a.Email) {
+		return Status{missingAccount}
+	}
+	if ctx.Err() != nil {
+		return Status{actionCanceled}
+	}
+	d = now
 	localCategory := false
 	switch r.Action {
 	case "promotions", "subscriptions":
@@ -138,15 +188,13 @@ func (s *Service) Action(ctx context.Context, r ActionInput) Status {
 		return Status{invalidAction}
 	}
 
-	index := -1
-	destinationID := ""
+	index := d.localIndex(a.Email, r.Folder, r.ID)
+	if local && index < 0 {
+		return Status{staleMessage}
+	}
 	moving := !localCategory && (r.Action == "junk" || r.Action == "trash" || r.Action == "inbox")
-	if a.Local {
-		index = d.localIndex(a.Email, r.Folder, r.ID)
-		if index < 0 {
-			return Status{staleMessage}
-		}
-	} else {
+	destinationID := r.ID
+	if !local {
 		if selected := d.Categories[a.Email][r.ID]; source == "inbox" && selected != "" && selected != r.Folder {
 			return Status{staleMessage}
 		}
@@ -158,26 +206,37 @@ func (s *Service) Action(ctx context.Context, r ActionInput) Status {
 		case moving:
 			destinationID, err = mailbox.Move(ctx, server, source, r.ID, r.Action)
 		case localCategory:
-			// Only verify ownership and UID for a local category assignment.
-			err = mailbox.Action(ctx, server, source, r.ID, "check")
+			err = apply(ctx, server, source, r.ID, "check")
 		default:
-			err = mailbox.Action(ctx, server, source, r.ID, r.Action)
+			err = apply(ctx, server, source, r.ID, r.Action)
 		}
 		if err != nil {
 			return Status{err.Error()}
 		}
-		if !localCategory && !moving {
-			return Status{}
-		}
 	}
-	err := s.update(func(next *store) {
-		if localCategory {
-			next.classify(a.Email, r.ID, r.Action)
-			return
+	if remoteRead {
+		// Merge the confirmed flag into the latest row, preserving concurrent
+		// stars, body fills and moves. changeMail advances the revision so an
+		// older in-flight list cannot replace the acknowledged flag.
+		s.write.Lock()
+		defer s.write.Unlock()
+		now := s.read()
+		if !sameAccount(d, now, a.Email) {
+			return Status{missingAccount}
 		}
-		if moving {
-			// A physical move invalidates an IMAP UID. Never transfer a
-			// category by matching a subject or a sender to another letter.
+		d = now
+		// A local reclassification can change the view, but not the IMAP UID.
+		index = slices.IndexFunc(d.Messages[a.Email], func(m mailbox.Message) bool {
+			return m.ID == r.ID && m.Folder == source
+		})
+	}
+	var change func(*store)
+	var put []mailbox.Message
+	var remove []string
+	if localCategory {
+		change = func(next *store) { next.classify(a.Email, r.ID, r.Action) }
+	} else if moving {
+		change = func(next *store) {
 			delete(next.Categories[a.Email], r.ID)
 			if r.Action == "inbox" && destinationID != "" {
 				next.classify(a.Email, destinationID, "inbox")
@@ -189,24 +248,32 @@ func (s *Service) Action(ctx context.Context, r ActionInput) Status {
 				}
 			}
 		}
-		if !a.Local {
-			return
+		if !local {
+			remove = []string{r.ID}
 		}
-		m := &next.Messages[a.Email][index]
+	}
+	if !localCategory && index >= 0 {
+		m := d.Messages[a.Email][index]
+		m.Full = false
 		switch r.Action {
 		case "read", "unread":
 			m.Unread = r.Action == "unread"
 		case "star", "unstar":
 			m.Starred = r.Action == "star"
 		case "junk", "trash", "inbox":
-			m.Folder = r.Action
-			if r.Action == "inbox" {
-				next.classify(a.Email, r.ID, "inbox")
+			if !local && destinationID != "" && d.Messages[a.Email][index].Full {
+				if cached, e := s.cachedMessage(d, a.Email, r.ID); e == nil {
+					m = cached
+				}
 			}
+			m.ID, m.Folder = destinationID, r.Action
 		}
-	})
-	if err != nil {
-		if !a.Local && moving {
+		if m.ID != "" {
+			put = []mailbox.Message{m}
+		}
+	}
+	if err := s.changeMail(a.Email, put, remove, change); err != nil {
+		if !local && !localCategory {
 			return Status{"邮箱操作已完成，但本地记录保存失败，请勿重复提交"}
 		}
 		return Status{diskError}

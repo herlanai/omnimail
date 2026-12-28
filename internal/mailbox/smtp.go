@@ -7,7 +7,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	"net/mail"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,52 +18,14 @@ import (
 )
 
 var (
-	errGoogle   = errors.New("Google 邮箱授权无效，请重新连接 Google 账号")
 	errSMTP     = errors.New("无法建立安全的 SMTP 连接，请检查服务器、端口和 TLS 设置")
 	errSMTPAuth = errors.New("SMTP 验证失败，请检查发件账号、授权码及 SMTP 服务是否开启")
 )
 
-// Gmail uses the same SASL mechanism for IMAP and SMTP. Never fall back to
-// password auth or send a bearer token to a user-configured third-party host.
-type googleAuth struct{ email, token string }
-
-func (g googleAuth) Start() (string, []byte, error) {
-	if g.token == "" || strings.ContainsAny(g.email+g.token, "\x00\x01\r\n") {
-		return "", nil, errGoogle
-	}
-	return "XOAUTH2", []byte("user=" + g.email + "\x01auth=Bearer " + g.token + "\x01\x01"), nil
-}
-
-// Gmail expects a final empty response to an OAuth error challenge.
-func (googleAuth) Next([]byte) ([]byte, error) { return []byte{}, nil }
-
 func connectSMTP(ctx context.Context, a Account) (*smtp.Client, func(), error) {
-	identity, err := mail.ParseAddress(a.Email)
-	if err != nil || identity.Address != a.Email {
-		return nil, nil, errSMTPAuth
+	if err := a.prepareSMTP(); err != nil {
+		return nil, nil, err
 	}
-	if a.OAuthToken != "" && !strings.EqualFold(a.SMTPHost, "smtp.gmail.com") {
-		return nil, nil, errGoogle
-	}
-	if a.SMTPPort == 0 {
-		a.SMTPPort = 465
-		if a.StartTLS {
-			a.SMTPPort = 587
-		}
-	}
-	if a.SMTPHost == "" || strings.ContainsAny(a.SMTPHost, " /@\t\r\n") || a.SMTPPort < 1 || a.SMTPPort > 65535 {
-		return nil, nil, errSMTP
-	}
-	if a.SMTPUsername == "" {
-		a.SMTPUsername = a.Email
-	}
-	if a.SMTPPassword == "" {
-		a.SMTPPassword = a.Password
-	}
-	if a.OAuthToken == "" && a.SMTPPassword == "" {
-		return nil, nil, errSMTPAuth
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	addr := net.JoinHostPort(a.SMTPHost, strconv.Itoa(a.SMTPPort))
 	d := net.Dialer{Timeout: 12 * time.Second}
@@ -75,7 +36,7 @@ func connectSMTP(ctx context.Context, a Account) (*smtp.Client, func(), error) {
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	closeConn := func() { stop(); cancel(); conn.Close() }
-	config := &tls.Config{ServerName: a.SMTPHost, MinVersion: tls.VersionTLS12, RootCAs: a.roots}
+	config := a.tlsConfig(a.SMTPHost)
 	var c *smtp.Client
 	if a.StartTLS || a.SMTPPort == 587 {
 		c, err = smtp.NewClientStartTLS(conn, config)
@@ -101,8 +62,6 @@ func connectSMTP(ctx context.Context, a Account) (*smtp.Client, func(), error) {
 	advertised := strings.Fields(strings.ToUpper(methods))
 	var auth sasl.Client
 	switch {
-	case a.OAuthToken != "":
-		auth = googleAuth{a.Email, a.OAuthToken}
 	case slices.Contains(advertised, "PLAIN"):
 		auth = sasl.NewPlainClient("", a.SMTPUsername, a.SMTPPassword)
 	case slices.Contains(advertised, "LOGIN"):
@@ -113,9 +72,6 @@ func connectSMTP(ctx context.Context, a Account) (*smtp.Client, func(), error) {
 	}
 	if err = c.Auth(auth); err != nil {
 		closeConn()
-		if a.OAuthToken != "" {
-			return nil, nil, errGoogle
-		}
 		return nil, nil, errSMTPAuth
 	}
 	return c, closeConn, nil
@@ -159,7 +115,7 @@ func Send(ctx context.Context, a Account, m Message) (Message, error) {
 		return Message{}, errors.New("发送结果未确认，请先在原邮箱核实，避免重复发送")
 	}
 	m.Preview, m.ID = preview(m.Body), "sent-"+id
-	if !strings.EqualFold(a.SMTPHost, "smtp.gmail.com") {
+	if a.Protocol != "pop3" && !strings.EqualFold(a.SMTPHost, "smtp.gmail.com") {
 		if savedID, err := saveSent(ctx, a, m, id, raw); err != nil {
 			m.Warning = "SMTP 服务器已接受邮件，未能确认已发送副本。请勿重复发送"
 		} else if savedID != "" {

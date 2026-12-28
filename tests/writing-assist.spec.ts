@@ -128,6 +128,48 @@ test("inline data and oversized instructions cannot reach the model", async ({ p
   expect(requests).toEqual([])
 })
 
+test("reopened reply drafts use the saved quote and prioritize an explicit selection", async ({ page }) => {
+  const { body, manual, open, requests } = await compose(page)
+  const original = "Could we meet on Thursday?"
+  const subject = "回复：设计安排"
+  const saved = {
+    id: "reopened-draft",
+    folder: "drafts",
+    from: "lin@example.com",
+    to: "guest@example.invalid",
+    subject,
+    preview: "Draft",
+    date: new Date(0).toISOString(),
+    body: "> " + original,
+    markdown: "\n\n> " + original,
+  }
+  await page.route("**/omniweb/v1/call", async (route) => {
+    const { method, id } = route.request().postDataJSON()
+    if (method !== "mail.list" && method !== "mail.read") return route.fallback()
+    return route.fulfill({ json: { v: 1, id, result: { messages: [saved], error: "" } } })
+  })
+  await page
+    .getByRole("navigation", { name: "邮箱文件夹" })
+    .getByRole("button", { name: /^草稿箱/ })
+    .click()
+  await page.locator(".mail-row").filter({ hasText: subject }).click()
+  await page.getByRole("button", { name: "编辑草稿" }).click()
+  await manual.getByRole("button", { name: "AI 回复" }).click()
+  const replyDialog = page.getByRole("dialog", { name: "AI 回复" })
+  await replyDialog.getByRole("button", { name: "生成回复" }).click()
+  await expect(replyDialog.getByRole("textbox", { name: "生成结果" })).toHaveValue("**Ready**")
+  expect(requests).toEqual([{ mode: "reply", body: original, instruction: "", english: false }])
+  await replyDialog.getByRole("button", { name: "取消" }).click()
+  await body.locator("p").first().click()
+  await page.keyboard.insertText("Hello draft")
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowLeft")
+  await open.click()
+  const writing = page.getByRole("dialog", { name: "AI 写作" })
+  await writing.getByRole("button", { name: "生成", exact: true }).click()
+  await expect(writing.getByRole("textbox", { name: "生成结果" })).toHaveValue("**Ready**")
+  expect(requests[1]).toEqual({ mode: "polish", body: "draft", instruction: "", english: false })
+})
+
 test.describe("English AI writing", () => {
   test.use({ locale: "en-US", viewport: { width: 360, height: 800 } })
   test("draft from scratch and cancel or insert explicitly", async ({ page }, info) => {

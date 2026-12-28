@@ -12,7 +12,7 @@ The interface follows your system language by default. It uses Simplified Chines
 
 ## Try your first draft
 
-You can try OmniMail without connecting a mailbox or an AI model. The two demo accounts, `lin@example.com` and `studio@example.com`, use fictional messages and contacts stored on your Mac.
+You can try OmniMail without connecting a mailbox or an AI model. The two demo accounts, `lin@example.com` and `studio@example.com`, use fictional messages and contacts stored on your Mac. Adding a mailbox hides both demo accounts. Removing your last connected mailbox brings them back.
 
 Choose **Meeting invite** or type a request in English or Chinese. Press **Enter** to submit it or **Shift + Enter** to add a line break.
 
@@ -36,57 +36,76 @@ Open **New mail** or press **⌘ Shift N** to write directly in the Tiptap edito
 
 - Type or paste Markdown directly into the message. At the start of a line, type `#` or `##` followed by a space to create a heading. Type `/` to insert a list, quote, or table.
 - Inline images can total up to 1 MiB. You can attach up to 20 files totaling 5 MiB.
-- With a writing model configured, use **AI writing** to polish, shorten, or translate a selection or the entire message. You can also draft from instructions. Preview the result before applying it and undo the change if needed.
+- With a writing model configured, use **AI writing** to polish, shorten, or translate a selection or the entire message. You can also draft from instructions. By default, AI writing leaves the quoted original in a reply or forward untouched and excludes it from the request. You can explicitly select a passage to edit it. Preview the result before applying it and undo the change if needed.
 - Choose **Save draft** or **Save & close** to keep your edits.
 
-To send a draft from chat, choose **Review & send**. Check the sender, recipients, message, and attachments, then select **Send** and **Confirm send**. Demo accounts simulate sending locally. Connected accounts submit mail over SMTP. A server can accept a message that later fails to reach the recipient.
+**Reply in the editor or chat.** Select **Reply** on a message. When the reply is empty, **AI reply** uses the original message to draft text above the quote. After you start writing, **AI writing** can revise your text without including the quote. Select **Chat** to continue the same reply with its recipient, subject and original message. Tell OmniMail what to say or change. It saves the updated draft, then asks whether you want to send it. **Not now** keeps the draft. **Review & send** opens the editor for confirmation. Switching modes alone makes no model request.
+
+You can keep revising the same draft by asking for changes like “Make it shorter.” The reply conversation lasts for the current session. After restarting OmniMail, open **Drafts** to resume editing the saved reply with its original quote.
+
+In chat, type “Send this email” or choose **Review & send** to open the saved draft in the editor. A request such as “Send an email to xia@example.com about the meeting on Friday” drafts the message and opens it for review. Check the sender, recipients, message, and attachments, then select **Send** and **Confirm send**. Demo accounts simulate sending locally. Connected accounts submit mail over SMTP. A server can accept a message that later fails to reach the recipient.
+
+After confirmation the envelope flies out and you can keep working. Leave OmniMail running until you see the result. If sending fails, **Edit again** restores the message and attachments during this session. If the result is uncertain, check the original mailbox before sending again. OmniMail never resends automatically.
 
 When you update a remote draft, OmniMail saves the new version first. It removes the earlier version only when it can safely identify and replace it. For drafts created by other clients or servers without UIDPLUS support, OmniMail keeps the original and shows a notice.
 
 ## Read and organize mail
 
-The reading toolbar lets you reply, forward, mark a message as read or unread, translate it, or open a read-only plain-text copy in a separate window. Use the star next to the subject to flag a message, or choose **Edit draft** to resume writing.
+Open **AI assistant** in the reading toolbar to draft a reply, summarize the message or extract action items. You can give the assistant instructions such as “Ask if we can meet at 2 pm instead.” Preview the reply and choose **Open in editor** to edit it above the quoted original. OmniMail fills in the recipient and subject locally. You can also copy the summary or action items without creating a draft.
+
+Choose **Translate message** for an English or Simplified Chinese translation alongside the original. The reading toolbar also lets you reply, forward, mark a message as read or unread, or open a read-only plain-text copy in a separate window. Use the star next to the subject to flag a message, or choose **Edit draft** to resume writing.
+
+Opening a message clears its unread dot. List previews leave unread flags alone. OmniMail syncs the change with IMAP in the background. If the update fails, the dot returns and you can retry with **Mark as read**.
 
 - **More actions → Use this message…** lets you draft a reply in chat, reuse the message as a template, or copy its body.
-- **More actions** also lets you move a message to Spam or Trash and restore it to the Inbox. Connected accounts sync these moves, read status, and stars over IMAP.
+- **More actions** also lets you move a message to Spam or Trash and restore it to the Inbox. IMAP syncs these moves, read status, and stars. POP3 keeps them on this Mac.
 - OmniMail sorts **Promotions** and **Subscriptions** locally by sender and subject. Changing a category affects only that message. It leaves the message on the server and keeps your subscription unchanged.
 
-Each list shows up to 50 messages from a connected account. OmniMail filters the 100 most recent incoming messages for Inbox, Promotions, and Subscriptions. Search covers the current list. IMAP previews preserve unread status. When you open a message, OmniMail fetches up to 16 MiB of raw mail and displays HTML as plain text.
+In [split view](docs/en/mail-split.png), select a message on the left to read it on the right. Drag the divider or focus it and use the arrow keys to resize the list. Double-click to reset its width. The toolbar stays in place as the message scrolls. Narrow windows show one pane at a time.
+
+Use the arrows to read the previous or next message in the current results. Expand the sender details, switch between sanitized formatting and plain text, or preview supported image and text attachments. Remote images do not load automatically.
+
+**New mail.** While OmniMail runs, it monitors each connected Inbox independently. IMAP uses IDLE where available and otherwise checks about every 30 seconds. POP3 checks every five minutes. The first sync establishes a baseline without alerting you about old messages. Later unread arrivals in the primary Inbox update the list and unread count. Select an in-app alert to open the corresponding Inbox. macOS may ask for permission the first time a desktop notification is due. Alerts can show the account address, sender and subject. Turn off **Settings → Mail accounts → Desktop notifications for new mail** to keep syncing without system alerts.
+
+**Offline mail.** Open a folder to see cached messages while it refreshes. IMAP checks the latest 100 messages for Inbox and its categories and 50 for other folders. It updates flags and downloads previews for new IDs. Small messages can be cached in full with their preview. Opening a larger message downloads up to 16 MiB of raw mail. Previously downloaded bodies and attachments remain available offline within this window. A failed sync keeps the previous cache. Lists page through 50 items at a time and search covers loaded items.
 
 ## Connect your mailbox
 
+Open **Settings → Mail accounts → Add account**. Enter your email address and sender name. Check the suggested servers or enter your provider's settings.
+
+| Service | SSL/TLS | STARTTLS | Purpose |
+| --- | --- | --- | --- |
+| IMAP | 993 | 143 | Sync folders, drafts and message status across devices |
+| POP3 | 995 | 110 | Download mail to this Mac and manage drafts and sent copies locally |
+| SMTP | 465 | 587 | Send mail from either account type |
+
+Leave SMTP blank for a receive-only account. Login names default to your email address. You can enter a separate SMTP password and set an IMAP Drafts folder under **Connection and storage**. **Save and test connection** checks the configured servers before saving and sends no mail. **Save account** saves locally without connecting.
+
 ### Gmail and Google Workspace
 
-1. Enable the Gmail API in Google Cloud and create a [desktop OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app).
-2. Open **Settings → Mail accounts → Set up Google sign-in**. Import the client JSON file or enter the client ID and client secret, then choose **Save configuration**.
-3. Choose **Sign in with Google** and complete authorization in your system browser.
+1. Enable 2-Step Verification and create a [Google app password](https://support.google.com/accounts/answer/185833?hl=en). Your organization may restrict this option. If you previously used Google sign-in, edit the existing account and enter the app password to keep your chats.
+2. Use IMAP for synchronized folders. For local downloads, [enable POP in Gmail](https://support.google.com/mail/answer/7104828?hl=en), choose to keep Gmail's copy, then select **Use Gmail POP settings**. This fills in `pop.gmail.com` on port 995 with `recent:` before the incoming username and `smtp.gmail.com` on port 587 with your regular address.
+3. Enter the app password and select **Save and test connection**.
 
-OmniMail uses PKCE and listens on a random loopback port for up to five minutes. IMAP and SMTP use the [full Gmail mail scope](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) (`https://mail.google.com/`). You can revoke access when removing the account.
-
-### IMAP and SMTP
-
-Enable IMAP with your provider, then open **Settings → Mail accounts → Add account**. Enter your address and the authorization code or app password issued by your provider.
-
-| Service | Connection |
-| --- | --- |
-| IMAP | Implicit TLS on port 993 by default |
-| SMTP | Implicit TLS on port 465 or STARTTLS on port 587 |
-
-Leave the SMTP server blank to read mail and manage drafts without sending. You can set a custom login name, a separate SMTP password, and a Drafts folder path. **Test connection** checks the settings without sending mail.
+Automatic POP3 checks and manual Inbox refreshes each download up to 50 new messages per batch (24 MiB total). Messages over 10 MiB show a notice to open them in webmail. The server must support UIDL. OmniMail never sends POP3 deletion commands. **Load more messages** pages through downloaded mail. Removing the account deletes its local messages and drafts.
 
 ## Writing models and data
 
-Chat uses local English and Chinese rules and templates by default, with no API key required. To use a model, open **Settings → Writing model** and enter an OpenAI Chat Completions-compatible service URL, model ID, and API key if required. Local services can use `http://127.0.0.1:<port>/v1`. Remote services require HTTPS.
+[OmniX](https://github.com/herlanai/omnix) runs model tasks inside OmniMail. Each request gets a separate in-memory agent session. The model can return text only. A separate OmniX tool handles delivery after you confirm in the editor. It does not send the message to the model again.
+
+Chat uses local English and Chinese rules and templates by default, with no API key required. For AI writing, replies, summaries and translation, open **Settings → Writing model**. The form defaults to DeepSeek (`https://api.deepseek.com`, `deepseek-flash`). Enter your DeepSeek API key and save, or enter the URL, model ID and credentials for another OpenAI Chat Completions-compatible service. Local services can use `http://127.0.0.1:<port>/v1`. Remote services require HTTPS.
 
 | Action | What the configured service receives |
 | --- | --- |
 | Draft or revise in chat | Your request plus the current subject and body. The model returns JSON with `subject` and `body`. Go resolves sender and recipient addresses locally. |
 | Use AI writing in the editor | Your instructions and the selected text or full body in Markdown. Placeholders replace inline images. Attachments and address fields stay local. |
-| Request a translation while reading | The message body and translation instructions. Some demo messages include an offline translation. |
+| Draft an AI reply | The original plain-text body and your optional reply instructions. Revising a reply in chat also includes the text you have written so far. |
+| Summarize or extract action items | The original plain-text body. |
+| Translate while reading | The plain-text body and target language. Some demo messages include an offline translation when no model is configured. |
 
 The text itself may contain email addresses, quotes, or links. The model returns text and has no direct access to your mailbox.
 
-The desktop app stores account settings, contacts, demo mail, local categories, chats, and draft text in `~/Library/Application Support/OmniMail/workspace.json` with file permissions `0600`. The system keychain holds mailbox passwords and authorization codes, Google client secrets and tokens, and model API keys.
+The desktop app keeps all mailbox configurations in `~/Library/Application Support/OmniMail/system.sqlite`. GORM stores messages, attachments and sync checkpoints in one SQLite file per account under `mail/`. Switching between POP3 and IMAP keeps the same file and preserves local POP3 drafts separately. Preferences, contacts, categories and conversation history including chat draft text remain in `workspace.json`. Lists use summaries. Message bodies and attachment BLOBs are loaded on demand. Account databases and the workspace use file permissions `0600`. Local storage is not encrypted by the app. On upgrade, existing local mail, drafts and POP3 files are imported automatically. Removing a connected account removes its local mail database. The system keychain holds mailbox passwords, authorization codes, and model API keys.
 
 The browser preview uses a separate `Preview` directory and keychain service. It is intended for local development and has no multi-user authentication. Set `OMNIMAIL_DATA_DIR` to override the data directory.
 
@@ -117,7 +136,7 @@ pnpm start
 | `pnpm preview` | Serve the built frontend with Go at [127.0.0.1:7386](http://127.0.0.1:7386). |
 | `pnpm contracts` | Regenerate `src/services.gen.ts` from Go after changing RPC types. |
 | `pnpm check` | Run TypeScript checks and Go unit tests. |
-| `go vet ./...` and `go test -race ./...` | Run static analysis and race detection. Tests cover local persistence and simulated IMAP, SMTP, Google OAuth, and model services. Allow loopback connections. |
+| `go vet ./...` and `go test -race ./...` | Run static analysis and race detection. Tests cover local persistence and simulated IMAP, POP3, SMTP, and model services. Allow loopback connections. |
 | `pnpm test` | Build for production and run Playwright in the installed Google Chrome browser with isolated test data. |
 
 ## Package and install

@@ -1,0 +1,197 @@
+/* The envelope and its trailing stroke share one curve and timing function. */
+.send-flight {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 8;
+  pointer-events: none;
+  --flight: 940ms cubic-bezier(0.33, 0, 0.65, 0.82) both;
+}
+.send-flight img {
+  width: clamp(72px, 7vw, 102px);
+  position: absolute;
+  top: 0;
+  left: 0;
+  offset-rotate: 0deg;
+  filter: drop-shadow(0 9px 7px #382c2033);
+  animation: launch-mail var(--flight);
+}
+.send-flight path {
+  stroke: light-dark(#89aadd, #aeccf8);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 0.002 0.021 0.005 0.018 0.009 0.015 0.013 0.011 0.022 0.008 0.035 0.006 0.07 1;
+  animation: mail-trail var(--flight);
+}
+@keyframes launch-mail {
+  0% {
+    offset-distance: 0%;
+    transform: rotate(10deg) scale(0.32);
+    opacity: 0;
+  }
+  16% {
+    transform: rotate(-8deg) scale(1);
+    opacity: 1;
+  }
+  52% {
+    transform: rotate(11deg) scale(0.96);
+  }
+  100% {
+    offset-distance: 100%;
+    transform: rotate(-15deg) scale(0.45);
+  }
+}
+@keyframes mail-trail {
+  0% {
+    stroke-dashoffset: 0.235;
+    opacity: 0;
+  }
+  35%,
+  74% {
+    opacity: 0.54;
+  }
+  100% {
+    stroke-dashoffset: -0.765;
+    opacity: 0;
+  }
+}
+
+.send-tray {
+  position: absolute;
+  z-index: 6;
+  inset-inline: 0;
+  bottom: 3px;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(440px, 100%);
+  max-height: 45vh;
+  overflow: auto;
+  padding: 20px;
+  margin-inline: auto;
+  scrollbar-width: thin;
+  pointer-events: none;
+}
+.send-tray:has(.send-status ~ .send-status) {
+  pointer-events: auto;
+}
+/* Reserve space above the next editor so a background task never covers
+   the heading, Close button, or any recipient fields. */
+.send-tray:not(:has(~ .mail-pane)) {
+  position: static;
+  margin-block: -16px;
+  flex: none;
+}
+.send-status.ce-panel {
+  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 11px 13px;
+  border-radius: 22px;
+  background: var(--ce-key);
+  box-shadow: var(--ce-rim), var(--ce-floating);
+  animation: send-appear 220ms ease-out;
+}
+.send-status .ce-button {
+  flex: none;
+  pointer-events: auto;
+}
+.send-copy {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ce-ink);
+  line-height: 1.45;
+}
+.send-copy strong {
+  font-weight: 600;
+}
+.send-copy small {
+  display: block;
+  max-width: 230px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ce-muted);
+  font-size: 12px;
+}
+.send-copy p {
+  font-size: 12px;
+  color: var(--dim);
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.send-symbol {
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  box-shadow: var(--ce-tiny-inset);
+  background: var(--ce-socket);
+  color: light-dark(#38745c, #a1d5bb);
+}
+.send-status[data-phase="sending"] .send-symbol {
+  color: light-dark(#436d9d, #afcefa);
+}
+.send-status[data-phase="sending"] .send-symbol::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  border-top-color: currentColor;
+  border-radius: inherit;
+  animation: sending 1.25s linear infinite;
+}
+.send-symbol:has(.lucide-circle-alert) {
+  color: light-dark(#a1572f, #f6ba92);
+}
+@media (max-height: 730px) {
+  .send-tray:not(:has(~ .mail-pane)) {
+    max-width: min(620px, 100%);
+    margin-block: -18px -14px;
+  }
+  .send-tray:not(:has(~ .mail-pane)) .send-status {
+    padding: 5px 9px;
+    gap: 8px;
+    border-radius: 17px;
+  }
+  .send-tray .send-symbol {
+    width: 28px;
+    height: 28px;
+  }
+  .send-copy {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 8px;
+  }
+  .send-copy p {
+    grid-column: 1 / -1;
+    margin: 1px 0 3px;
+  }
+  .send-tray ~ .manual .manual-well {
+    min-height: 105px;
+  }
+}
+@keyframes sending {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes send-appear {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .send-flight {
+    display: none;
+  }
+}

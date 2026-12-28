@@ -1,24 +1,34 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type RefObject } from "react"
 import { Button, Dialog, IconButton, Surface } from "@openvibekit/ceraui"
-import { EditorContent, useEditor } from "@tiptap/react"
-import { extensions, isMarkdown, initialBody, mailBody } from "./mail-format"
+import { EditorContent, useEditor, type Editor, type JSONContent } from "@tiptap/react"
+import { extensions, isMarkdown, initialBody, mailBody, mailQuote, replyDocument } from "./mail-format"
 import { EditorTools } from "./EditorTools"
 import { Paperclip, FileText, X, Send, Check, ShieldCheck, ArrowLeft, Trash2, Settings2 } from "lucide-react"
 import { getError, writeLetter, type Session, type Letter } from "./api"
 import { useLocale } from "./locale"
 import { Sender } from "./shared"
 import { feedback } from "./feedback"
+import type { Submission } from "./Outbox"
 import "./compose.css"
+
+export type ComposerSnapshot = {
+  letter: Letter
+  reply?: { original: string; text: string; quote: string; build: (plainText: string) => Letter }
+}
 
 type Props = {
   initial: Letter
+  restored?: JSONContent
+  onSend: (submission: Submission) => void
+  snapshot?: RefObject<(() => ComposerSnapshot) | null>
+  reviewSend: boolean
   session: Session
   active: boolean
   dirty: boolean
   onDirty: (dirty: boolean) => void
   onBusy: (busy: boolean) => void
   onSaved: (oldId: string | undefined, from: string) => void
-  onClose: (target: "sent" | "drafts" | "chat", message: string) => void
+  onClose: (target: "drafts" | "chat", message: string) => void
 }
 
 function readFile(file: File) {
@@ -37,8 +47,40 @@ function addresses(text: string) {
     .replace(/,+$/, "")
 }
 
+function currentLetter(editor: Editor, draft: Letter): Letter {
+  return {
+    ...draft,
+    to: addresses(draft.to),
+    cc: addresses(draft.cc ?? ""),
+    bcc: addresses(draft.bcc ?? ""),
+    subject: draft.subject.trim(),
+    ...mailBody(editor),
+  }
+}
+
+function capture(editor: Editor, draft: Letter): ComposerSnapshot {
+  const letter = currentLetter(editor, draft)
+  const context = mailQuote(editor.state.doc, letter.subject)
+  if (!context?.original) return { letter }
+  const blocks = editor.getJSON().content ?? []
+  const quote = blocks.slice(context.index)
+  return {
+    letter,
+    reply: {
+      original: context.original,
+      text: editor.markdown!.serialize({ type: "doc", content: blocks.slice(0, context.index) }),
+      quote: editor.markdown!.serialize({ type: "doc", content: quote }),
+      build: (plainText) => ({ ...letter, ...mailBody(editor, replyDocument(plainText, quote)) }),
+    },
+  }
+}
+
 export default function ComposePane({
   initial,
+  restored,
+  onSend,
+  snapshot,
+  reviewSend,
   session,
   active,
   dirty,
@@ -53,7 +95,8 @@ export default function ComposePane({
   const [error, setError] = useState("")
   const [warning, setWarning] = useState("")
   const [confirm, setConfirm] = useState<"send" | "discard" | null>(null)
-  const [working, setWorking] = useState<"send" | "save" | "attach" | null>(null)
+  const [working, setWorking] = useState<"save" | "attach" | null>(null)
+  const submitted = useRef(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const to = useRef<HTMLInputElement>(null)
   const account = session.state.accounts?.find((a) => a.email === draft.from)
@@ -61,12 +104,17 @@ export default function ComposePane({
   const busy = !!working
   const saved = !!draft.id && !dirty
   const disconnected = !!account && !account.local && !account.server?.smtpHost
-  const editor: import("@tiptap/core").Editor | null = useEditor({
+  const sendNote = account?.local
+    ? t("示例邮箱仅在本机模拟发送", "Demo messages stay on this device")
+    : t("核对收件人并确认后才会发送", "Review and confirm before sending")
+  const editor: Editor | null = useEditor({
     extensions,
     immediatelyRender: false,
     shouldRerenderOnTransaction: true,
     autofocus: initial.to && initial.body.startsWith("\n\n> ") ? "start" : false,
-    ...initialBody(initial.markdown, initial.body),
+    ...(restored
+      ? { content: restored, contentType: "json" as const }
+      : initialBody(initial.markdown, initial.body)),
     editorProps: {
       attributes: { class: "letter-editor", role: "textbox", "aria-multiline": "true" },
       handlePaste(_view, e) {
@@ -95,6 +143,13 @@ export default function ComposePane({
       setError("")
     },
   })
+  useLayoutEffect(() => {
+    if (!snapshot || !editor) return
+    snapshot.current = () => capture(editor, draft)
+    return () => {
+      snapshot.current = null
+    }
+  }, [editor, draft, snapshot])
   useEffect(() => {
     if (!editor) return
     editor.view.dom.setAttribute("aria-label", t("正文", "Message body"))
@@ -113,7 +168,7 @@ export default function ComposePane({
         !document.querySelector("dialog[open]")
       ) {
         e.preventDefault()
-        if (!busy && !saved) void submit(false)
+        if (!busy && !saved) void save()
       }
     }
     window.addEventListener("keydown", key)
@@ -193,43 +248,39 @@ export default function ComposePane({
     setError("")
     setConfirm("send")
   }
-  async function submit(send: boolean, close = false) {
+  function confirmSend(button: HTMLButtonElement) {
+    if (!editor || busy || !account || disconnected || submitted.current) return
+    const { left, top, height } = button.getBoundingClientRect()
+    try {
+      const letter = currentLetter(editor, draft)
+      const content = editor.getJSON()
+      submitted.current = true
+      onSend({ letter, content, demo: account.local, origin: { x: left + 28, y: top + height / 2 } })
+    } catch (e) {
+      submitted.current = false
+      setConfirm(null)
+      setError(getError(e))
+    }
+  }
+  async function save(close = false) {
     if (!editor || busy || !account) return
-    if (saved && !send) {
+    if (saved) {
       if (close) onClose("drafts", warning)
       return
     }
-    work(send ? "send" : "save")
+    work("save")
     setError("")
     setWarning("")
     try {
-      const letter: Letter = {
-        ...draft,
-        to: addresses(draft.to),
-        cc: addresses(draft.cc ?? ""),
-        bcc: addresses(draft.bcc ?? ""),
-        subject: draft.subject.trim(),
-        ...mailBody(editor),
-      }
-      const receipt = await writeLetter(letter, send)
+      const letter = currentLetter(editor, draft)
+      const receipt = await writeLetter(letter, false)
       const note = feedback(receipt.warning, en)
       onDirty(false)
       onSaved(draft.id, draft.from)
       setDraft({ ...letter, id: receipt.id })
       setWarning(note)
       await session.refresh()
-      if (send)
-        onClose(
-          "sent",
-          note ||
-            (account.local
-              ? t(
-                  "已移至示例邮箱的「已发送」，未对外发送。",
-                  "Saved to Sent in the demo account. Nothing was delivered.",
-                )
-              : t("邮件已提交发送", "Message submitted.")),
-        )
-      else if (close) onClose("drafts", note || t("已保存至草稿箱", "Saved to Drafts"))
+      if (close) onClose("drafts", note || t("已保存至草稿箱", "Saved to Drafts"))
     } catch (e) {
       setError(getError(e))
     } finally {
@@ -240,7 +291,13 @@ export default function ComposePane({
   return (
     <section className="manual" hidden={!active} aria-label={t("新邮件", "New mail")}>
       <div className="manual-heading">
-        <h1>{draft.id ? t("编辑草稿", "Edit draft") : t("新邮件", "New message")}</h1>
+        <h1>
+          {reviewSend
+            ? t("发送前核对", "Review email")
+            : draft.id
+              ? t("编辑草稿", "Edit draft")
+              : t("新邮件", "New message")}
+        </h1>
         {saved && (
           <span role="status">
             <Check size={15} />
@@ -336,7 +393,13 @@ export default function ComposePane({
           />
         </div>
         {editor && active && (
-          <EditorTools editor={editor} session={session} busy={busy} image={insertImage} />
+          <EditorTools
+            editor={editor}
+            subject={draft.subject}
+            session={session}
+            busy={busy}
+            image={insertImage}
+          />
         )}
         <Surface finish="inset" className="manual-well">
           <EditorContent editor={editor} />
@@ -395,7 +458,7 @@ export default function ComposePane({
             variant="ghost"
             className="save-close"
             disabled={busy || !account}
-            onClick={() => void submit(false, true)}
+            onClick={() => void save(true)}
           >
             <ArrowLeft size={15} />
             {t("保存并关闭", "Save & close")}
@@ -403,7 +466,7 @@ export default function ComposePane({
           <Button
             disabled={busy || !account || saved}
             loading={working === "save"}
-            onClick={() => void submit(false)}
+            onClick={() => void save()}
           >
             {t("保存草稿", "Save draft")}
           </Button>
@@ -415,9 +478,7 @@ export default function ComposePane({
       </Surface>
       <p className="manual-note">
         <ShieldCheck size={14} />
-        {account?.local
-          ? t("当前为示例邮箱，仅在本机模拟发送", "Demo account · Messages stay on this device")
-          : t("核对收件人并确认后才会发送", "You’ll be asked to confirm before sending")}
+        {reviewSend ? t("对话草稿 · ", "Chat draft · ") + sendNote : sendNote}
       </p>
       {confirm && (
         <Dialog
@@ -479,7 +540,11 @@ export default function ComposePane({
               {t("取消", "Cancel")}
             </Button>
             {confirm === "send" ? (
-              <Button variant="primary" loading={busy} disabled={busy} onClick={() => void submit(true)}>
+              <Button
+                variant="primary"
+                disabled={busy || !account || disconnected}
+                onClick={(event) => confirmSend(event.currentTarget)}
+              >
                 <Send size={16} />
                 {t("确认发送", "Confirm send")}
               </Button>

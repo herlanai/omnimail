@@ -64,6 +64,14 @@ type fixtureSession struct {
 	imapserver.Session
 	reject  bool
 	uidPlus bool
+	observe func(imap.NumSet, *imap.FetchOptions)
+}
+
+func (s fixtureSession) Fetch(w *imapserver.FetchWriter, ids imap.NumSet, options *imap.FetchOptions) error {
+	if s.observe != nil {
+		s.observe(ids, options)
+	}
+	return s.Session.Fetch(w, ids, options)
 }
 
 func (s fixtureSession) Move(w *imapserver.MoveWriter, ids imap.NumSet, destination string) error {
@@ -100,16 +108,25 @@ func testServer(t *testing.T, uidPlus bool) (Account, *imapmemserver.User, func(
 
 func testServerWithMove(t *testing.T, uidPlus, move bool) (Account, *imapmemserver.User, func()) {
 	t.Helper()
+	return testIMAP(t, uidPlus, move, false, nil)
+}
+
+func testIMAP(t *testing.T, uidPlus, move, startTLS bool, observe func(imap.NumSet, *imap.FetchOptions)) (Account, *imapmemserver.User, func()) {
+	t.Helper()
 	certs := httptest.NewTLSServer(nil)
 	cert := certs.TLS.Certificates[0]
 	roots := x509.NewCertPool()
 	roots.AddCert(certs.Certificate())
 	certs.Close()
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := Account{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Email: "sender@example.org", Username: "test", Password: "unit-test-password", roots: roots}
+	if !startTLS {
+		ln = tls.NewListener(ln, config)
+	}
+	a := Account{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Email: "sender@example.org", Username: "test", Password: "unit-test-password", roots: roots, IncomingStartTLS: startTLS}
 	store := imapmemserver.New()
 	u := imapmemserver.NewUser(a.Username, a.Password)
 	store.AddUser(u)
@@ -126,8 +143,8 @@ func testServerWithMove(t *testing.T, uidPlus, move bool) (Account, *imapmemserv
 		caps[imap.CapMove] = struct{}{}
 	}
 	reject := make(chan struct{})
-	server := imapserver.New(&imapserver.Options{Caps: caps, NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-		s := fixtureSession{Session: store.NewSession(), uidPlus: uidPlus}
+	server := imapserver.New(&imapserver.Options{Caps: caps, TLSConfig: config, NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+		s := fixtureSession{Session: store.NewSession(), uidPlus: uidPlus, observe: observe}
 		select {
 		case <-reject:
 			s.reject = true
@@ -144,6 +161,26 @@ func testServerWithMove(t *testing.T, uidPlus, move bool) (Account, *imapmemserv
 		}
 	})
 	return a, u, func() { close(reject) }
+}
+
+func TestIMAPStartTLS(t *testing.T) {
+	ctx := t.Context()
+	a, _, _ := testIMAP(t, true, false, true, nil)
+	a.Protocol = "imap"
+	if err := Verify(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	m, err := SaveDraft(ctx, a, Message{Subject: "test", Body: "STARTTLS"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(ctx, a, "drafts", m.ID); err != nil || got.Body != m.Body {
+		t.Fatalf("unable to read STARTTLS draft: %v", err)
+	}
+	a.roots = x509.NewCertPool()
+	if err := Verify(ctx, a); !errors.Is(err, errUnavailable) {
+		t.Fatalf("untrusted STARTTLS certificate: %v", err)
+	}
 }
 
 func TestTLSRoundTrip(t *testing.T) {

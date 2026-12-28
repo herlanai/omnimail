@@ -26,14 +26,15 @@ var (
 	bodyRE        = regexp.MustCompile(`(?i)(?:邮件)?(?:正文|内容|body\b)(?:\s*(?:修改为|改成|改为|换成|写成|就写|写|是|为|[:：])|\s+)\s*[:：]?\s*`)
 	unknownNameRE = regexp.MustCompile(`^(?:[\p{Han}a-zA-Z·]{1,24}?)(?:\s*(?:写|发|寄)(?:一?[封份个])?(?:邮件|信)|[,，。；;]|$)`)
 	toRE          = regexp.MustCompile(`(?i)(?:收件人(?:邮箱|地址)?|收件地址|寄给|发至|发给|写给|给|to\b|回复|联系|通知|邀请|提醒|告诉)\s*(?:是|为|改成|改为|换成|[:：])?\s*`)
-	sendOnlyRE    = regexp.MustCompile(`^(?:请|帮我|请帮我)?(?:现在|直接|立即|确认|马上|就)?(?:发送|发出去|发出|寄出|发了)(?:邮件|吧|这封信|这封邮件|给他|给她)?$`)
-	newLetterRE   = regexp.MustCompile(`^(?:请|帮我|请帮我|我想|我要)?(?:另外|再|重新|另外再)?(?:用[^，。]{1,64}?)?(?:给[^，。]{1,80}?(?:写|发|寄)(?:一?[封个份])?(?:邮件|信)|写(?:一?[封个份])?(?:邮件|信)给|写一封新的|另写)`)
+	translateRE   = regexp.MustCompile(`(?i)^(?:(?:please )?translate\b|(?:请|帮我|请帮我)?(?:把这封(?:邮件|信|草稿))?翻译)`)
+	sendOnlyRE    = regexp.MustCompile(`^(?:请|帮我|请帮我)?(?:现在|直接|立即|确认|马上|就)?(?:把这封(?:邮件|信|草稿))?(?:发送|发出去|发出|寄出|发了)(?:邮件|这封信|这封邮件|这封草稿|给他|给她)?(?:吧)?$`)
+	newLetterRE   = regexp.MustCompile(`^(?:请|帮我|请帮我|我想|我要)?(?:另外|再|重新|另外再)?(?:用[^，。]{1,64}?)?(?:给[^，。]{1,80}?(?:写|发(?:送)?|寄)(?:一?[封个份])?(?:邮件|信)|(?:写|发(?:送)?)(?:一?[封个份])?(?:邮件|信)给|写一封新的|另写)`)
 )
 
 // StartsLetter distinguishes a new request from revisions to an open draft.
 func StartsLetter(text string) bool {
 	text = strings.TrimSpace(text)
-	if newLetterRE.MatchString(text) || startEN.MatchString(text) {
+	if newLetterRE.MatchString(text) || startEN.MatchString(text) || sendLetterRE.MatchString(text) {
 		return true
 	}
 	if route := fromEN.FindString(text); route != "" && strings.HasPrefix(text, route) {
@@ -43,7 +44,15 @@ func StartsLetter(text string) bool {
 	return false
 }
 
-func isSendOnly(text string) bool { return sendOnlyRE.MatchString(strings.Trim(text, trimMarks)) }
+// SendOnly asks to review an existing draft without regenerating it.
+func SendOnly(text string) bool {
+	text = strings.Trim(text, trimMarks+".")
+	return sendOnlyRE.MatchString(text) || sendOnlyEN.MatchString(text)
+}
+
+// This is a navigation hint only. Match the user's opening request, never a
+// quoted instruction in the body or a model-generated field.
+var sendLetterRE = regexp.MustCompile(`(?i)^(?:(?:请|请帮我|我想|我要|帮我)?(?:用[^，。]{1,64}?)?(?:给[^，。]{1,80}?)?(?:发(?:送)?|寄)(?:一?[封个份])?(?:邮件|信)|(?:(?:please|could you|can you) )*send (?:to |(?:(?:a|an|another|new) )*(?:email|letter|message)\b))`)
 
 func parse(req Request, d *Draft) edit {
 	e := edit{name: contactName(req.Contacts, d.To)}

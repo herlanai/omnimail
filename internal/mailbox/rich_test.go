@@ -1,0 +1,128 @@
+package mailbox
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+)
+
+func TestNewsletterHiddenPreviews(t *testing.T) {
+	const source = `<div style="DISPLAY: none !important">Hidden <strong>preheader</strong></div>
+	<span hidden>Hidden preview</span>
+	<p class="Header preheader">Hidden class</p>
+	<div id="mcnPreviewText">Hidden template</div>
+	<div style="max-height: 0px;overflow: hidden">Hidden clipped preview</div>
+	<div style="visibility:hidden">Hidden copy</div>
+	<div style="opacity: 0">Hidden pixels</div>
+	<table role="none" width="720"><tr><td style="overflow:hidden;font-size:0">
+	<table role="presentation"><tr><td><h1>Weekly report</h1><p>The only summary.</p></td></tr></table>
+	<table role="table"><tr><th>Week</th><td>27</td></tr></table>
+	</td></tr></table>`
+	got := SafeHTML(source)
+	if strings.Contains(got, "Hidden") || strings.Count(got, `role="presentation"`) != 2 ||
+		!strings.Contains(got, `role="table"`) || !strings.Contains(got, "Weekly report") || SafeHTML(got) != got {
+		t.Fatalf("wrong newsletter markup: %q", got)
+	}
+	var m Message
+	m.parseContent([]byte("Content-Type: text/html; charset=utf-8\r\n\r\n"+source), true)
+	if m.RichBody != got || strings.Contains(m.Body, "Hidden") || !strings.Contains(m.Body, "The only summary.") {
+		t.Fatalf("wrong plain alternative: %q", m.Body)
+	}
+}
+
+func TestReadOnlyHTML(t *testing.T) {
+	source := `<!doctype html><html><head><base href="https://remote.invalid/"><style>@import "secret"</style></head>
+	<body onload="secret()">
+	<h2 id="id" class="title" style="font-size:24px; color:#926d49;position:fixed">A &amp; B</h2>
+	<table background="https://remote.invalid/track" style="border-collapse:collapse">
+	<tr><td colspan="2" bgcolor="#f8f4e8" align="center">Total</td></tr></table>
+	<ol><li dir="rtl"><b>First</b></li></ol>
+	<a href="javascript:secret()" target="_blank" ping="//remote.invalid">Read</a>
+	<img src="//remote.invalid/track" srcset="//remote.invalid/1" onerror="secret()" alt="Photo &amp; map">
+	<div style="background:url(https://remote.invalid);color:var(--hidden);border-image:url(x);font-weight:700">Safe</div>
+	<script>secret()</script><svg><foreignObject><p>secret</p></foreignObject></svg>
+	<iframe srcdoc="secret"></iframe><object data="secret"></object><video src="secret"></video>
+	<form action="secret"><input value="secret"><button>secret</button></form>
+	<template><p>secret</p></template>
+	<p data-omnigo-drag="true">&lt;img src=x&gt;</p></body></html>`
+	got := SafeHTML(source)
+	for _, fragment := range []string{"font-size:24px", "color:#926d49", "A &amp; B", "<table", `colspan="2"`, "background-color:#f8f4e8",
+		"text-align:center", `<ol><li dir="rtl"><b>First</b>`, "Read", "Photo &amp; map", "font-weight:700", "&lt;img src=x&gt;"} {
+		if !strings.Contains(got, fragment) {
+			t.Errorf("lost %q in %s", fragment, got)
+		}
+	}
+	for _, forbidden := range []string{"secret", "remote.invalid", "position", "href=", `src="`, "srcset=", "<img", "<form", "<script", "url(", "var(", "onload", "onerror", "data-omnigo", "class="} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("unsafe %q in %s", forbidden, got)
+		}
+	}
+	if got != SafeHTML(got) {
+		t.Fatal("sanitizing a saved fragment changed it")
+	}
+	var m Message
+	m.parseContent([]byte("Content-Type: text/html; charset=utf-8\r\n\r\n"+source), true)
+	if m.RichBody != got || !strings.Contains(m.Body, "Photo & map") || strings.Contains(m.Body, "secret") {
+		t.Fatalf("plain fallback does not match visible HTML: %q", m.Body)
+	}
+}
+
+func TestReadOnlyImageLimits(t *testing.T) {
+	for _, src := range []string{
+		"https://remote.invalid/track", "file:///private/image.png", "cid:missing",
+		"data:image/svg+xml;base64,PHN2Zy8+", "data:image/gif;base64,R0lGODlh", "data:image/png;base64,not-valid",
+	} {
+		got := SafeHTML(`<img src="` + src + `" alt="&lt;Photo&gt;">`)
+		if got != "&lt;Photo&gt;" {
+			t.Fatalf("unsafe or unavailable image: %s", got)
+		}
+	}
+	if got := SafeHTML(`<img src="` + pixelPNG + `" alt="x" width="120" onload="test">`); got != `<img src="`+pixelPNG+`" alt="x" width="120">` {
+		t.Fatalf("valid image lost or attributes not filtered: %q", got)
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.Split(pixelPNG, ",")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resources relatedImages
+	resources.add("photo", "", append(data, make([]byte, inlineBytes/2)...))
+	source := `<img src="cid:photo"><img src="cid:photo" alt="limit">`
+	if got := cleanRichBody(source, resources); strings.Count(got, "<img") != 1 || !strings.HasSuffix(got, "limit") {
+		t.Fatal("reusing a CID evaded the decoded image budget")
+	}
+	for _, source := range []string{"<script>empty</script>", strings.Repeat("x", richLimit+1), strings.Repeat("<br>", 32002) + "end"} {
+		if SafeHTML(source) != "" {
+			t.Fatal("expected plain text fallback")
+		}
+	}
+}
+
+func TestMIMERichAlternativesAndCID(t *testing.T) {
+	raw := "From: sender@example.org\r\nContent-Type: multipart/alternative; boundary=outer\r\n\r\n" +
+		"--outer\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlain alternative\r\n" +
+		"--outer\r\nContent-Type: multipart/related; boundary=inner\r\n\r\n" +
+		"--inner\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" +
+		`<h1>Formatted</h1><img src="cid:photo%40example"><img src="image001.png"><img src="https://remote.invalid"><script>secret</script>` + "\r\n" +
+		"--inner\r\nContent-Type: application/octet-stream\r\nContent-ID: <photo@example>\r\nContent-Location: image001.png\r\nContent-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		strings.Split(pixelPNG, ",")[1] + "\r\n--inner--\r\n--outer--\r\n"
+	for _, protocol := range []string{"imap", "pop3"} {
+		t.Run(protocol, func(t *testing.T) {
+			var m Message
+			if protocol == "imap" {
+				m.parseContent([]byte(raw), true)
+			} else {
+				m.parsePOP([]byte(raw))
+			}
+			if m.Body != "Plain alternative" || m.HTML != "" || m.Warning != "" || len(m.Attachments) != 0 ||
+				!strings.Contains(m.RichBody, "<h1>Formatted</h1>") || strings.Count(m.RichBody, pixelPNG) != 2 ||
+				strings.Contains(m.RichBody, "remote.invalid") || strings.Contains(m.RichBody, "secret") {
+				t.Fatalf("incorrect HTML alternative or embedded image resolution: %+v", m)
+			}
+		})
+	}
+	var preview Message
+	preview.parseContent([]byte(raw), false)
+	if preview.Body != "Plain alternative" || preview.RichBody != "" {
+		t.Fatal("preview decoded full HTML")
+	}
+}

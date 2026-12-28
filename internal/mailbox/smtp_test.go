@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -226,34 +225,6 @@ func TestSMTPFailureHandling(t *testing.T) {
 	sent, err := Send(ctx, a, m)
 	if err != nil || sent.Warning == "" || len(inbox) != 1 {
 		t.Fatalf("copy failure must not resubmit: %+v, %v", sent, err)
-	}
-}
-
-func TestGoogleAuthAndCredentialScope(t *testing.T) {
-	ctx := t.Context()
-	a := Account{Email: "test@example.org", Host: "127.0.0.1", SMTPHost: "127.0.0.1", OAuthToken: "access-token", SMTPPassword: "smtp-password"}
-	if err := Verify(ctx, a); !errors.Is(err, errGoogle) {
-		t.Fatalf("token sent to unexpected host: %v", err)
-	}
-	if err := VerifySMTP(ctx, a); !errors.Is(err, errGoogle) {
-		t.Fatalf("token sent to unexpected host: %v", err)
-	}
-	raw, _ := json.Marshal(a)
-	if bytes.Contains(raw, []byte(a.OAuthToken)) || bytes.Contains(raw, []byte(a.SMTPPassword)) {
-		t.Fatal("credential appeared in JSON")
-	}
-	auth := googleAuth{a.Email, a.OAuthToken}
-	mech, initial, err := auth.Start()
-	if err != nil || mech != "XOAUTH2" || string(initial) != "user=test@example.org\x01auth=Bearer access-token\x01\x01" {
-		t.Fatal("invalid XOAUTH2 exchange")
-	}
-	response, err := auth.Next([]byte("challenge"))
-	if err != nil || len(response) != 0 {
-		t.Fatal("XOAUTH2 challenge must be acknowledged with empty response")
-	}
-	auth.token += "\r\n"
-	if _, _, err := auth.Start(); err == nil {
-		t.Fatal("invalid token accepted")
 	}
 }
 

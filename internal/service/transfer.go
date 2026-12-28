@@ -86,7 +86,11 @@ func (s *Service) Download(_ context.Context, p Part) Progress {
 	return result
 }
 func (s *Service) details(m mailbox.Message) MailResult {
-	m.HTML = "" // Never send received HTML to the view.
+	// Only a sanitized display fragment can leave the service.
+	if m.RichBody == "" && m.HTML != "" {
+		m.RichBody = mailbox.SafeHTML(m.HTML)
+	}
+	m.HTML = ""
 	result := MailResult{Messages: []mailbox.Message{m}}
 	b, err := json.Marshal(m)
 	if err != nil || len(b) > maxTransfer {

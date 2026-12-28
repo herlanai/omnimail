@@ -1,0 +1,50 @@
+/* Size the email against the reading column, including split view. */
+.reader-body.reader-formatted {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.reader-formatted .reader-layout {
+  max-width: 100%;
+  margin-inline: auto;
+  text-align: start;
+  line-height: 1.68;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+
+.reader-formatted .reader-layout-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em 1em;
+}
+
+.reader-formatted .reader-layout-cell {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.reader-formatted .reader-layout :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 16px;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  font-weight: 660;
+  margin: 1em 0 0.55em;
+}
+
+.reader-formatted .reader-layout h1 {
+  font-size: clamp(18px, 3.4cqi, 22px);
+}
+
+.reader-formatted .reader-layout h2 {
+  font-size: clamp(17px, 3cqi, 19px);
+}
+
+.reader-formatted .reader-layout :is(h1, h2, h3, p):first-child {
+  margin-top: 0;
+}
+
+.reader-formatted .reader-layout :is(figure, pre, blockquote) {
+  max-width: 100%;
+}

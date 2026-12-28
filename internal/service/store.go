@@ -23,17 +23,19 @@ type Account struct {
 	Name   string           `json:"name"`
 	Email  string           `json:"email"`
 	Local  bool             `json:"local"`
-	Google bool             `json:"google"`
+	Google bool             `json:"google,omitempty"` // Legacy account awaiting an app password.
 	Server *mailbox.Account `json:"server,omitempty"`
 	Unread int              `json:"unread"`
 	Drafts int              `json:"drafts"`
 }
 
 type Prefs struct {
-	Language string `json:"language,omitempty"`
-	Email    string `json:"email"`
-	Glaze    string `json:"glaze"`
-	Dark     bool   `json:"dark"`
+	Language          string `json:"language,omitempty"`
+	Email             string `json:"email"`
+	Glaze             string `json:"glaze"`
+	Dark              bool   `json:"dark"`
+	MuteNotifications bool   `json:"muteNotifications,omitempty"`
+	ListWidth         int    `json:"listWidth,omitempty"`
 }
 
 type Model struct {
@@ -65,22 +67,23 @@ type Contact struct {
 }
 
 type Snapshot struct {
-	GoogleClientID string    `json:"googleClientId"`
-	Accounts       []Account `json:"accounts"`
-	Contacts       []Contact `json:"contacts"`
-	Chats          []Chat    `json:"chats"`
-	Prefs          Prefs     `json:"prefs"`
-	Model          Model     `json:"model"`
-	Desktop        bool      `json:"desktop"`
+	Accounts []Account `json:"accounts"`
+	Contacts []Contact `json:"contacts"`
+	Chats    []Chat    `json:"chats"`
+	Prefs    Prefs     `json:"prefs"`
+	Model    Model     `json:"model"`
+	Desktop  bool      `json:"desktop"`
 }
 
 type store struct {
-	GoogleClientID string
-	Secrets        map[string]string
-	Contacts       map[string][]compose.Address
-	Accounts       []Account
-	Servers        map[string]mailbox.Account
-	Messages       map[string][]mailbox.Message
+	Secrets     map[string]string
+	Contacts    map[string][]compose.Address
+	Accounts    []Account
+	Servers     map[string]mailbox.Account
+	CacheIDs    map[string]string
+	Messages    map[string][]mailbox.Message `json:"-"` // Immutable, body-free SQLite index.
+	cacheFailed map[string]bool
+	revision    map[string]uint64
 	// Local Inbox category overrides, keyed first by owner and then by the
 	// exact message ID. Older workspaces start with no overrides.
 	Categories map[string]map[string]string `json:",omitempty"`
@@ -90,17 +93,20 @@ type store struct {
 }
 
 type Service struct {
-	mu      sync.Mutex
-	data    store
-	dir     string
-	desktop bool
+	mu         sync.Mutex
+	data       store
+	dir        string
+	desktop    bool
+	accountSet string // Published system.sqlite revision, protected by mu.
 	// Separate locks keep read-only RPCs responsive while an IMAP or
 	// completion request is in flight.
-	write     sync.Mutex
-	authMu    sync.Mutex
-	attempt   string
-	cancel    context.CancelFunc
-	refreshMu sync.Mutex
+	write           sync.Mutex
+	inflight        sync.Map
+	readFlags       sync.Map // (account generation, message) -> tail of pending IMAP Seen changes
+	sending         sync.Map // sendKey -> *atomic.Bool, set if this draft is edited in flight.
+	accountsChanged chan struct{}
+	// OnMail is installed before serving requests. It runs after the SQLite commit, outside locks.
+	OnMail    func(MailUpdate)
 	transfers transfers
 }
 
@@ -108,17 +114,45 @@ func New(dir string, desktop bool) (*Service, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	s := &Service{dir: dir, desktop: desktop}
+	s := &Service{dir: dir, desktop: desktop, accountsChanged: make(chan struct{}, 1)}
+	var old struct {
+		*store
+		Messages   map[string][]mailbox.Message
+		AccountSet string
+	}
+	old.store = &s.data
 	data, err := os.ReadFile(filepath.Join(dir, "workspace.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		s.data = example(time.Now())
+		if _, err := os.Lstat(s.systemPath()); errors.Is(err, os.ErrNotExist) {
+			s.data = example(time.Now())
+			old.Messages = s.data.Messages
+		} else if err != nil {
+			return nil, err
+		} else if err := s.loadAccounts(""); err != nil {
+			return nil, err
+		}
 	} else if err != nil {
 		return nil, err
-	} else if err = json.Unmarshal(data, &s.data); err != nil {
+	} else if err = json.Unmarshal(data, &old); err != nil {
+		return nil, err
+	} else if old.AccountSet != "" {
+		if err := s.loadAccounts(old.AccountSet); err != nil {
+			return nil, err
+		}
+	}
+	if len(s.data.Accounts) == 0 || s.data.Servers == nil || old.Messages == nil && s.data.CacheIDs == nil {
+		return nil, errors.New("无效的邮箱配置")
+	}
+	if err := s.initMail(old.Messages); err != nil {
 		return nil, err
 	}
-	if len(s.data.Accounts) == 0 || s.data.Servers == nil || s.data.Messages == nil {
-		return nil, errors.New("无效的邮箱配置")
+	// Pre-SQLite mail migration publishes the workspace in initMail. The
+	// intermediate layout already had mail databases but still used JSON
+	// for the accounts, so it needs only the configuration migration.
+	if old.Messages == nil && old.AccountSet == "" {
+		if err := s.saveWorkspace(s.data); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -136,35 +170,7 @@ func (s *Service) read() store {
 }
 
 func (s *Service) update(fn func(*store)) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// Work on a deep copy so a failed disk write never changes a live snapshot.
-	data, err := json.Marshal(s.data)
-	if err != nil {
-		return err
-	}
-	var next store
-	if err = json.Unmarshal(data, &next); err != nil {
-		return err
-	}
-	fn(&next)
-	tmp, err := os.CreateTemp(s.dir, ".workspace-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	err = json.NewEncoder(tmp).Encode(next)
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(tmp.Name(), filepath.Join(s.dir, "workspace.json")); err != nil {
-		return err
-	}
-	s.data = next
-	return nil
+	return s.changeMail("", nil, nil, fn)
 }
 
 func (d store) account(email string) (Account, bool) {
@@ -176,14 +182,26 @@ func (d store) account(email string) (Account, bool) {
 	return Account{}, false
 }
 
+// Demo accounts remain on disk and become visible again when no configured
+// mailbox remains. The same filtered account list feeds every sender picker.
+func (d store) visibleAccounts() []Account {
+	all := slices.Clone(d.Accounts)
+	if slices.ContainsFunc(all, func(a Account) bool { return !a.Local }) {
+		all = slices.DeleteFunc(all, func(a Account) bool { return a.Local })
+	}
+	return all
+}
+
 func (s *Service) State(_ context.Context, _ struct{}) Snapshot {
 	d := s.read()
-	out := Snapshot{GoogleClientID: d.GoogleClientID, Accounts: slices.Clone(d.Accounts), Prefs: d.Prefs, Model: d.Model, Desktop: s.desktop}
+	out := Snapshot{Accounts: d.visibleAccounts(), Prefs: d.Prefs, Model: d.Model, Desktop: s.desktop}
+	if !slices.ContainsFunc(out.Accounts, func(a Account) bool { return a.Email == out.Prefs.Email }) {
+		out.Prefs.Email = out.Accounts[0].Email
+	}
 	for i, a := range out.Accounts {
 		if !a.Local {
 			server := d.Servers[a.Email]
 			out.Accounts[i].Server = &server
-			continue
 		}
 		for _, m := range d.Messages[a.Email] {
 			if m.Folder == "inbox" && m.Unread && d.inboxCategory(a.Email, m) == "inbox" {
@@ -194,7 +212,7 @@ func (s *Service) State(_ context.Context, _ struct{}) Snapshot {
 			}
 		}
 	}
-	selected, _ := d.account(d.Prefs.Email)
+	selected, _ := d.account(out.Prefs.Email)
 	for i, p := range d.contacts(selected) {
 		out.Contacts = append(out.Contacts, Contact{Name: p.Name, Email: p.Email, Example: i >= len(d.Contacts[selected.Email])})
 	}
@@ -217,7 +235,7 @@ const diskError = "无法写入本地数据，请检查磁盘空间与文件权�
 const missingAccount = "未找到发件邮箱，请重新选择"
 
 func (s *Service) Preferences(_ context.Context, p Prefs) Status {
-	if _, ok := s.read().account(p.Email); !ok {
+	if !slices.ContainsFunc(s.read().visibleAccounts(), func(a Account) bool { return a.Email == p.Email }) {
 		return Status{missingAccount}
 	}
 	if !slices.Contains([]string{"", "system", "zh", "en"}, p.Language) {

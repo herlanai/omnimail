@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useId, useMemo, useState, type ReactNode } from "react"
 import { Avatar, Button, Dialog, IconButton, Popover, SegmentedControl, Surface } from "@openvibekit/ceraui"
 import {
   ArrowLeft,
@@ -13,7 +13,6 @@ import {
   Mail,
   MailOpen,
   Megaphone,
-  Paperclip,
   PenLine,
   Reply,
   Rss,
@@ -28,22 +27,26 @@ import { call, getError, type Letter, type Message, type Session } from "./api"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
 import type { Folder } from "./MailPane"
+import { ReaderAI, readerText } from "./ReaderAI"
+import { formattedBody, plainBody, ReaderBody } from "./ReaderBody"
+import { ReaderAttachments } from "./ReaderAttachments"
 import "./reader.css"
 
 type Action =
   "read" | "unread" | "star" | "unstar" | "promotions" | "subscriptions" | "inbox" | "trash" | "junk"
 type Props = {
   m: Message
+  waitForRead: () => Promise<void> | undefined
   folder: Folder
   session: Session
+  navigation?: ReactNode
   back: () => void
   compose: (d: Letter) => void
-  reply: (value: string) => void
+  reply: (value: string, initial?: Letter, original?: string) => void
   update: (message: Message | undefined, notice?: string) => void
 }
 
-// An immutable example can be translated offline. Real mail only goes to the
-// configured model after the reader explicitly requests translation.
+// Some immutable examples have offline translations when no model is set.
 const demoEnglish: Record<string, string> = {
   "in-0":
     "Hi,\n\nI’ve looked over the new homepage and really like the overall direction. I have a few suggestions for navigation and the mobile layout. Are you free tomorrow afternoon to go over them together?",
@@ -61,7 +64,7 @@ const demoEnglish: Record<string, string> = {
   "sent-1": "Hi Ran,\n\nI’ll be joining the book club this month too. See you this weekend!",
 }
 
-function previewWindow(m: Message, dark: boolean) {
+function previewWindow(m: Message, dark: boolean, rich: DocumentFragment | null) {
   const view = window.open("", "_blank", "popup,width=820,height=760")
   if (!view) return false
   view.opener = null
@@ -76,19 +79,32 @@ function previewWindow(m: Message, dark: boolean) {
   title.textContent = m.subject
   meta.textContent = m.from + " → " + m.to + " · " + new Date(m.date).toLocaleDateString()
   meta.style.cssText = "opacity:.68;font-size:14px;margin-bottom:2em"
-  text.style.whiteSpace = "pre-wrap"
-  text.textContent = m.body || m.preview
+  const style = doc.createElement("style")
+  style.textContent = `
+    img,table{max-width:100%;height:auto}
+    .reader-table{overflow-x:auto;overflow-wrap:break-word}
+    a{color:inherit;text-underline-offset:3px}
+    table{border-collapse:collapse}
+    th,td{border:1px solid #8885;padding:5px 10px}
+    blockquote{margin:1em 0;border-left:3px solid #8885;padding-left:1em}
+    pre{white-space:pre-wrap}
+  `
+  doc.head.append(style)
+  if (!rich) text.style.whiteSpace = "pre-wrap"
+  text.append(doc.importNode(rich || plainBody(m.body || m.preview), true))
   doc.body.append(title, meta, text)
   return true
 }
 
-export function Reader({ m, folder, session, back, compose, reply, update }: Props) {
+export function Reader({ m, waitForRead, folder, session, navigation, back, compose, reply, update }: Props) {
   const { en, t } = useLocale()
   const { email, local } = session.account
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [info, setInfo] = useState(false)
-  const [dialog, setDialog] = useState<"use" | "translate">()
+  const detailsId = useId()
+  const [plain, setPlain] = useState(false)
+  const [dialog, setDialog] = useState<"use" | "translate" | "ai">()
   const [translation, setTranslation] = useState<{ language: string; text: string }>()
   const [target, setTarget] = useState(/[\u3400-\u9fff]/.test(m.body) ? "en" : "zh")
   const [copied, setCopied] = useState(false)
@@ -97,15 +113,19 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
   const isDraft = folder === "drafts"
   const toSelf = m.from.toLowerCase() === email.toLowerCase()
   const outgoing = folder === "sent" || isDraft || toSelf
-  const demo = local ? demoEnglish[m.id] : undefined
+  const model = session.state.model.name
+  const demo = local && !model && target === "en" ? demoEnglish[m.id] : undefined
   const body = m.body || m.preview
+  const dark = session.state.prefs.dark
+  const formatted = useMemo(() => formattedBody(m.richBody, dark), [m.richBody, dark])
+  const rich = plain ? null : formatted
   const category = folder === "inbox" || folder === "subscriptions" || folder === "promotions"
   const name = m.fromName || m.from
   const date = new Date(m.date).toLocaleString(en ? "en" : "zh-CN", {
     dateStyle: "medium",
     timeStyle: "short",
   })
-  const canTranslate = (demo && target === "en") || !!session.state.model.name
+  const canTranslate = !!(demo || model)
   async function run(fn: () => Promise<void>) {
     if (busy) return
     setBusy(true)
@@ -120,6 +140,7 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
   }
   function act(action: Action) {
     void run(async () => {
+      if (action === "unread") await waitForRead()
       await call("mail.action", { ...query, action })
       if (action === "read" || action === "unread") update({ ...m, unread: action === "unread" })
       else if (action === "star" || action === "unstar") {
@@ -140,38 +161,23 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
   }
   function translate() {
     void run(async () => {
-      if (demo && target === "en") setTranslation({ language: target, text: demo })
-      else {
-        const req = {
-          body,
-          mode: "translate",
-          english: en,
-          instruction:
-            target === "en"
-              ? "Translate into English. Return only the translation in plain text."
-              : "翻译成简体中文，只输出纯文本译文。",
-        }
-        if (new TextEncoder().encode(JSON.stringify(req)).length > 54000)
-          throw new Error(
-            t(
-              "邮件太长，请选取部分正文后在编辑器使用 AI 翻译。",
-              "Message too long. Translate a shorter passage in the editor.",
-            ),
-          )
-        const res = await call("mail.writing", req)
-        setTranslation({ language: target, text: res.body })
-      }
+      const text = demo ?? (await readerText(m.body, "translateText", target, en))
+      setTranslation({ language: target, text })
       setDialog(undefined)
     })
   }
   function showReader() {
     void run(async () => {
       if (session.state.desktop) await call("mail.reader", { query, english: en })
-      else if (!previewWindow(m, session.state.prefs.dark))
+      else if (!previewWindow(m, dark, rich))
         throw new Error(t("请允许打开阅读窗口", "Allow pop-ups to open the reader."))
     })
   }
   function draftReply() {
+    if (model && body.trim()) {
+      reply("", letter(false), body.trim())
+      return
+    }
     const address = outgoing ? m.to : m.from
     reply(
       en
@@ -179,7 +185,10 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
         : "给 " + address + " 写封邮件，主题是「回复：" + m.subject + "」，",
     )
   }
-  function newLetter(forward: boolean) {
+  function newLetter(forward: boolean, suggestion = "") {
+    compose(letter(forward, suggestion))
+  }
+  function letter(forward: boolean, suggestion = ""): Letter {
     const caption = forward ? t("转发邮件", "Forwarded message") : t("原邮件", "Original message")
     const heading = forward ? "Fwd: " : "Re: "
     const original = [caption, m.from + " · " + date, subject, "", body]
@@ -187,20 +196,24 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
       .split("\n")
       .map((line) => "> " + line)
       .join("\n")
-    compose({
+    return {
       from: email,
       to: forward ? "" : outgoing ? m.to : m.from,
       subject: (forward ? /^(fwd?|转发)[:：]/i : /^(re|回复)[:：]/i).test(subject)
         ? subject
         : heading + subject,
-      body: "\n\n" + original,
+      body: suggestion + "\n\n" + original,
       attachments: forward ? m.attachments : undefined,
-    })
+    }
   }
-  function show(type: "use" | "translate") {
+  function show(type: "use" | "translate" | "ai") {
     setError("")
     setDialog(type)
     setCopied(false)
+  }
+  function configure() {
+    setDialog(undefined)
+    session.settings("model")
   }
   function tool(label: string, Icon: typeof Reply, fn: () => void, active?: boolean) {
     return (
@@ -230,7 +243,24 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
           <ArrowLeft size={17} />
           <span>{t("返回列表", "Back to list")}</span>
         </Button>
+        {navigation && (
+          <div className="reader-navigation" inert={busy}>
+            {navigation}
+          </div>
+        )}
         <div className="reader-actions" role="toolbar" aria-label={t("邮件操作", "Message actions")}>
+          <Button
+            size="sm"
+            className="reader-ai-button"
+            aria-label={t("AI 助手", "AI assistant")}
+            title={t("AI 助手", "AI assistant")}
+            aria-haspopup="dialog"
+            disabled={busy}
+            onClick={() => show("ai")}
+          >
+            <Sparkles size={16} />
+            <span>{t("AI 助手", "AI assistant")}</span>
+          </Button>
           {!isDraft && tool(t("回复", "Reply"), Reply, () => newLetter(false))}
           {!isDraft && tool(t("转发", "Forward"), Forward, () => newLetter(true))}
           {tool(
@@ -291,117 +321,149 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
         </div>
       </div>
       {error && !dialog && <p role="alert">{error}</p>}
-      <Surface className="reading">
-        <div className="reading-head">
-          <h2>{subject}</h2>
-          {isDraft ? (
+      <section className="reader-scroll" aria-label={subject} tabIndex={0}>
+        <Surface className="reading">
+          <div className="reading-head">
+            <h2 dir="auto">{subject}</h2>
+            {isDraft ? (
+              <Button
+                size="sm"
+                onClick={() =>
+                  compose({
+                    from: email,
+                    id: m.id,
+                    to: m.to,
+                    cc: m.cc,
+                    bcc: m.bcc,
+                    subject: m.subject,
+                    body: m.body,
+                    markdown: m.markdown,
+                    attachments: m.attachments,
+                  })
+                }
+              >
+                <PenLine size={15} />
+                {t("编辑草稿", "Edit draft")}
+              </Button>
+            ) : (
+              tool(
+                m.starred ? t("取消星标", "Remove star") : t("添加星标", "Add star"),
+                Star,
+                () => act(m.starred ? "unstar" : "star"),
+                m.starred,
+              )
+            )}
+          </div>
+          <div className="byline">
+            <Avatar size={40} alt="" fallback={name.slice(0, 1).toUpperCase()} />
+            <div className="reader-sender">
+              <div>
+                <b dir="auto">{name}</b>
+                {name !== m.from && <bdi dir="ltr">{m.from}</bdi>}
+              </div>
+              <button
+                aria-controls={detailsId}
+                aria-expanded={info}
+                title={
+                  info ? t("收起邮件详情", "Hide message details") : t("展开邮件详情", "Show message details")
+                }
+                onClick={() => setInfo(!info)}
+              >
+                <span>
+                  {t("发给 ", "To ")}
+                  <bdi dir="ltr">{m.to || "—"}</bdi>
+                </span>
+                <ChevronDown size={13} />
+              </button>
+            </div>
+            <div className="reader-meta">
+              <time dateTime={m.date}>{date}</time>
+              {formatted && body && (
+                <button onClick={() => setPlain(!plain)}>
+                  {plain ? t("查看排版", "Show formatted") : t("查看纯文本", "Show plain text")}
+                </button>
+              )}
+            </div>
+          </div>
+          <dl id={detailsId} className="reader-details" hidden={!info}>
+            <dt>{t("发件人", "From")}</dt>
+            <dd dir="ltr">{m.from}</dd>
+            <dt>{t("收件人", "To")}</dt>
+            <dd dir="ltr">{m.to || "—"}</dd>
+            <dt>{t("时间", "Date")}</dt>
+            <dd>
+              {new Date(m.date).toLocaleString(en ? "en" : "zh-CN", { dateStyle: "full", timeStyle: "long" })}
+            </dd>
+          </dl>
+          {(m.cc || (m.bcc && outgoing)) && (
+            <dl className="reader-copies">
+              {m.cc && (
+                <>
+                  <dt>{t("抄送", "Cc")}</dt>
+                  <dd>{m.cc}</dd>
+                </>
+              )}
+              {m.bcc && outgoing && (
+                <>
+                  <dt>{t("密送", "Bcc")}</dt>
+                  <dd>{m.bcc}</dd>
+                </>
+              )}
+            </dl>
+          )}
+          <hr />
+          {translation && (
+            <div className="translated">
+              <div>
+                <Languages size={16} />
+                {translation.language === "en" ? "English" : "简体中文"}
+                <div className="spacer" />
+                <IconButton
+                  aria-label={t("关闭译文", "Hide translation")}
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setTranslation(undefined)}
+                >
+                  <X size={15} />
+                </IconButton>
+              </div>
+              <p className="message-body">{translation.text}</p>
+            </div>
+          )}
+          <ReaderBody rich={rich} text={body} />
+          {m.warning && <p role="alert">{feedback(m.warning, en)}</p>}
+          {!!m.attachments?.length && <ReaderAttachments files={m.attachments} />}
+          {!isDraft && (
             <Button
               size="sm"
-              onClick={() =>
-                compose({
-                  from: email,
-                  id: m.id,
-                  to: m.to,
-                  cc: m.cc,
-                  bcc: m.bcc,
-                  subject: m.subject,
-                  body: m.body,
-                  markdown: m.markdown,
-                  attachments: m.attachments,
-                })
-              }
+              className="ai-reply"
+              disabled={busy}
+              onClick={model && !outgoing ? () => show("ai") : draftReply}
             >
-              <PenLine size={15} />
-              {t("编辑草稿", "Edit draft")}
+              <Sparkles size={15} />
+              {outgoing ? t("再写一封", "Write again") : t("起草回复", "Draft reply")}
             </Button>
-          ) : (
-            tool(
-              m.starred ? t("取消星标", "Remove star") : t("添加星标", "Add star"),
-              Star,
-              () => act(m.starred ? "unstar" : "star"),
-              m.starred,
-            )
           )}
-        </div>
-        <div className="byline">
-          <Avatar size={36} alt="" fallback={name.slice(0, 1).toUpperCase()} />
-          <div>
-            <b>{name}</b>
-            <button aria-expanded={info} onClick={() => setInfo(!info)}>
-              {t("发给 ", "To ")}
-              {m.to || "—"}
-              <ChevronDown size={13} />
-            </button>
-          </div>
-          <time>{date}</time>
-        </div>
-        {info && (
-          <dl>
-            <dt>{t("发件人", "From")}</dt>
-            <dd>{m.from}</dd>
-            <dt>{t("收件人", "To")}</dt>
-            <dd>{m.to}</dd>
-          </dl>
-        )}
-        {(m.cc || (m.bcc && outgoing)) && (
-          <dl>
-            {m.cc && (
-              <>
-                <dt>{t("抄送", "Cc")}</dt>
-                <dd>{m.cc}</dd>
-              </>
-            )}
-            {m.bcc && outgoing && (
-              <>
-                <dt>{t("密送", "Bcc")}</dt>
-                <dd>{m.bcc}</dd>
-              </>
-            )}
-          </dl>
-        )}
-        <hr />
-        {translation && (
-          <div className="translated">
-            <div>
-              <Languages size={16} />
-              {translation.language === "en" ? "English" : "简体中文"}
-              <div className="spacer" />
-              <IconButton
-                aria-label={t("关闭译文", "Hide translation")}
-                variant="ghost"
-                size="sm"
-                onClick={() => setTranslation(undefined)}
-              >
-                <X size={15} />
-              </IconButton>
-            </div>
-            <p className="message-body">{translation.text}</p>
-          </div>
-        )}
-        <p className="message-body">
-          {body || t("（没有可显示的纯文本内容）", "(No plain text to display)")}
-        </p>
-        {m.warning && <p role="alert">{feedback(m.warning, en)}</p>}
-        {!!m.attachments?.length && (
-          <ul className="mail-files">
-            {m.attachments.map((f, i) => (
-              <li key={i}>
-                <a href={"data:application/octet-stream;base64," + f.data} download={f.name}>
-                  <Paperclip size={15} />
-                  {f.name}
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-        {!isDraft && (
-          <Button size="sm" className="ai-reply" onClick={draftReply}>
-            <Sparkles size={15} />
-            {outgoing ? t("再写一封", "Write again") : t("起草回复", "Draft reply")}
-          </Button>
-        )}
-      </Surface>
-      {dialog && (
+        </Surface>
+      </section>
+      {dialog === "ai" && (
+        <ReaderAI
+          subject={subject}
+          body={m.body}
+          model={model}
+          configure={configure}
+          close={() => setDialog(undefined)}
+          composeReply={
+            isDraft
+              ? undefined
+              : (text) => {
+                  setDialog(undefined)
+                  newLetter(false, text)
+                }
+          }
+        />
+      )}
+      {dialog && dialog !== "ai" && (
         <Dialog
           open
           title={
@@ -455,7 +517,7 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
                   onValueChange={setTarget}
                 />
                 <p>
-                  {demo && target === "en"
+                  {demo
                     ? t("本机示例附有英文译文。", "This demo includes an offline translation.")
                     : canTranslate
                       ? t(
@@ -483,13 +545,7 @@ export function Reader({ m, folder, session, back, compose, reply, update }: Pro
                       {t("翻译", "Translate")}
                     </Button>
                   ) : (
-                    <Button
-                      variant="primary"
-                      onClick={() => {
-                        setDialog(undefined)
-                        session.settings("model")
-                      }}
-                    >
+                    <Button variant="primary" onClick={configure}>
                       {t("设置写作模型", "Set up model")}
                       <ArrowRight size={15} />
                     </Button>

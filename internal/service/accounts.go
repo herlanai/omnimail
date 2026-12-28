@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/herlanai/omnimail/internal/compose"
-	"github.com/herlanai/omnimail/internal/googlemail"
 	"github.com/herlanai/omnimail/internal/mailbox"
+	"github.com/herlanai/omnimail/internal/mailcache"
 	"github.com/zalando/go-keyring"
 )
 
@@ -29,6 +31,7 @@ type ConnectInput struct {
 	Name         string          `json:"name"`
 	Password     string          `json:"password"`
 	SMTPPassword string          `json:"smtpPassword,omitempty"`
+	SkipTest     bool            `json:"skipTest,omitempty"`
 	Edit         bool            `json:"edit,omitempty"`
 }
 
@@ -36,7 +39,6 @@ type ConnectInput struct {
 // even if saving a new workspace fails.
 type accountSecret struct {
 	Password, SMTPPassword string
-	Token                  *googlemail.Token
 }
 
 func (d store) secretID(email string) string {
@@ -66,17 +68,54 @@ func (s *Service) storeAccount(a mailbox.Account, name string, secret accountSec
 	if name == "" {
 		name, _, _ = strings.Cut(a.Email, "@")
 	}
-	a.Password, a.SMTPPassword, a.OAuthToken = "", "", ""
-	next := Account{Email: a.Email, Name: name, Google: secret.Token != nil}
+	a.Password, a.SMTPPassword = "", ""
+	next := Account{Email: a.Email, Name: name}
 	key := "mail:" + id()
 	raw, err := json.Marshal(secret)
 	if err != nil || keyring.Set(s.vault(), key, string(raw)) != nil {
 		return Status{keyError}
 	}
 	old := ""
-	if err = s.update(func(d *store) {
+	before := s.read()
+	prev, existed := before.Servers[a.Email]
+	changing := existed && (!sameIncoming(prev, a) || prev.DraftsFolder != a.DraftsFolder)
+	var restored []mailbox.Message
+	if !existed {
+		before.CacheIDs = maps.Clone(before.CacheIDs)
+		before.CacheIDs[a.Email] = id()
+		if _, err = s.loadIndex(before.cacheOwner(a.Email), false); err != nil {
+			keyring.Delete(s.vault(), key)
+			return Status{cacheError}
+		}
+	}
+	if changing && a.Protocol == "pop3" {
+		restored, err = s.loadIndex(before.cacheOwner(a.Email), true)
+		if err != nil {
+			keyring.Delete(s.vault(), key)
+			return Status{cacheError}
+		}
+	}
+	var invalidate []string
+	if changing && protocol(prev) == "imap" {
+		for _, m := range before.Messages[a.Email] {
+			invalidate = append(invalidate, m.ID)
+		}
+	}
+	if err = s.changeMail(a.Email, nil, invalidate, func(d *store) {
 		if _, ok := d.Servers[a.Email]; ok {
 			old = d.secretID(a.Email)
+			// A UID or local draft ID belongs to its original mail store.
+			// Keep chat content but never overwrite a draft on another server.
+			if changing {
+				d.Messages[a.Email] = restored
+				delete(d.cacheFailed, a.Email)
+				for i, chat := range d.Chats {
+					if chat.Email == a.Email {
+						d.Chats[i].Saved = false
+						d.Chats[i].MessageID = ""
+					}
+				}
+			}
 			for i, acc := range d.Accounts {
 				if acc.Email == a.Email {
 					d.Accounts[i] = next
@@ -84,6 +123,7 @@ func (s *Service) storeAccount(a mailbox.Account, name string, secret accountSec
 			}
 		} else {
 			d.Accounts = append(d.Accounts, next)
+			d.CacheIDs[a.Email] = before.CacheIDs[a.Email]
 		}
 		if d.Secrets == nil {
 			d.Secrets = map[string]string{}
@@ -93,12 +133,29 @@ func (s *Service) storeAccount(a mailbox.Account, name string, secret accountSec
 		d.Prefs.Email = a.Email
 	}); err != nil {
 		keyring.Delete(s.vault(), key)
+		if !existed {
+			_ = mailcache.Remove(s.mailRoot(), before.cacheOwner(a.Email))
+		}
 		return Status{diskError}
 	}
+	s.wakeWatcher()
 	if old != "" {
 		keyring.Delete(s.vault(), old)
 	}
 	return Status{}
+}
+
+// Before protocol selection was available, the empty value meant IMAP.
+func protocol(a mailbox.Account) string {
+	if a.Protocol == "" {
+		return "imap"
+	}
+	return a.Protocol
+}
+
+func sameIncoming(a, b mailbox.Account) bool {
+	return protocol(a) == protocol(b) && a.IncomingStartTLS == b.IncomingStartTLS &&
+		a.Host == b.Host && a.Port == b.Port && a.Username == b.Username
 }
 
 func (s *Service) Connect(ctx context.Context, r ConnectInput) Status {
@@ -117,8 +174,23 @@ func (s *Service) configureAccount(ctx context.Context, r ConnectInput, save boo
 	a.SMTPHost = strings.TrimSpace(a.SMTPHost)
 	a.Username = strings.TrimSpace(a.Username)
 	a.SMTPUsername = strings.TrimSpace(a.SMTPUsername)
+	a.Protocol = protocol(a)
+	a.DraftsFolder = strings.TrimSpace(a.DraftsFolder)
+	if a.Protocol == "pop3" {
+		a.DraftsFolder = ""
+	}
 	if a.Port == 0 {
-		a.Port = 993
+		if a.Protocol == "pop3" {
+			a.Port = 995
+			if a.IncomingStartTLS {
+				a.Port = 110
+			}
+		} else {
+			a.Port = 993
+			if a.IncomingStartTLS {
+				a.Port = 143
+			}
+		}
 	}
 	if a.SMTPHost != "" && a.SMTPPort == 0 {
 		a.SMTPPort = 465
@@ -131,7 +203,7 @@ func (s *Service) configureAccount(ctx context.Context, r ConnectInput, save boo
 	if !r.Edit && ok {
 		return Status{"该邮箱已经添加"}
 	}
-	if r.Edit && (!ok || existing.Local || existing.Google || existing.Email != a.Email) {
+	if r.Edit && (!ok || existing.Local || existing.Email != a.Email) {
 		return Status{missingAccount}
 	}
 	if strings.HasSuffix(strings.ToLower(a.Email), "@example.com") {
@@ -141,9 +213,12 @@ func (s *Service) configureAccount(ctx context.Context, r ConnectInput, save boo
 		return Status{"请检查发件人名称"}
 	}
 	a.Password, a.SMTPPassword = r.Password, r.SMTPPassword
-	if r.Edit {
+	if r.Edit && existing.Google && r.Password == "" {
+		return Status{appPasswordRequired}
+	}
+	if r.Edit && !existing.Google {
 		old := d.Servers[a.Email]
-		sameIn := old.Host == a.Host && old.Port == a.Port && old.Username == a.Username
+		sameIn := sameIncoming(old, a)
 		sameOut := old.SMTPHost == a.SMTPHost && old.SMTPPort == a.SMTPPort && old.SMTPUsername == a.SMTPUsername && old.StartTLS == a.StartTLS
 		if (!sameIn || a.SMTPHost != "" && !sameOut) && r.Password == "" {
 			return Status{"修改服务器后请重新填写授权码"}
@@ -164,8 +239,16 @@ func (s *Service) configureAccount(ctx context.Context, r ConnectInput, save boo
 	if a.SMTPHost == "" {
 		a.SMTPPassword = ""
 	}
-	if err := verifyMailbox(ctx, a); err != nil {
+	if err := mailbox.ValidateAccount(a); err != nil {
 		return Status{err.Error()}
+	}
+	if !save || !r.SkipTest {
+		if err := verifyMailbox(ctx, a); err != nil {
+			return Status{err.Error()}
+		}
+	}
+	if ctx.Err() != nil {
+		return Status{"操作已取消，请刷新后重试"}
 	}
 	if !save {
 		return Status{}
@@ -184,84 +267,67 @@ func verifyMailbox(ctx context.Context, a mailbox.Account) error {
 }
 
 type RemoveInput struct {
-	Email  string `json:"email"`
-	Revoke bool   `json:"revoke,omitempty"`
+	Email string `json:"email"`
 }
 
 func (s *Service) Disconnect(ctx context.Context, r RemoveInput) Status {
 	s.write.Lock()
 	defer s.write.Unlock()
-	s.refreshMu.Lock()
-	defer s.refreshMu.Unlock()
 	d := s.read()
 	if _, ok := d.Servers[r.Email]; !ok {
 		return Status{missingAccount}
 	}
-	if a, _ := d.account(r.Email); a.Google && r.Revoke {
-		secret, err := s.secret(d, r.Email)
-		if err != nil || secret.Token == nil {
-			return Status{keyError}
-		}
-		if err := googlemail.Revoke(ctx, *secret.Token); err != nil {
-			return Status{err.Error()}
-		}
-	}
 	if err := s.update(func(d *store) {
 		d.Accounts = slices.DeleteFunc(d.Accounts, func(a Account) bool { return a.Email == r.Email })
 		delete(d.Servers, r.Email)
+		delete(d.Messages, r.Email)
+		delete(d.CacheIDs, r.Email)
+		delete(d.cacheFailed, r.Email)
+		delete(d.revision, r.Email)
 		delete(d.Secrets, r.Email)
 		delete(d.Contacts, r.Email)
 		delete(d.Categories, r.Email)
 		d.Chats = slices.DeleteFunc(d.Chats, func(c Chat) bool { return c.Email == r.Email })
 		if d.Prefs.Email == r.Email {
-			d.Prefs.Email = d.Accounts[0].Email
+			d.Prefs.Email = ""
+			if len(d.Accounts) > 0 {
+				d.Prefs.Email = d.visibleAccounts()[0].Email
+			}
 		}
 	}); err != nil {
 		return Status{diskError}
 	}
+	s.wakeWatcher()
+	cacheErr := errors.Join(mailcache.Remove(s.mailRoot(), d.owner(r.Email, "pop3")),
+		mailcache.Remove(s.mailRoot(), d.owner(r.Email, "imap")), os.RemoveAll(s.legacyPOPDir(r.Email)))
 	if err := keyring.Delete(s.vault(), d.secretID(r.Email)); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return Status{"账号已移除，请在钥匙串中手动清除该邮箱的授权码"}
+	}
+	if cacheErr != nil {
+		return Status{"账号已移除，但未能清除本机邮件缓存"}
 	}
 	return Status{}
 }
 
+const appPasswordRequired = "请编辑此邮箱并填写 Gmail 应用专用密码"
+
 func (s *Service) credentials(ctx context.Context, d store, email string) (mailbox.Account, error) {
 	server, ok := d.Servers[email]
-	if !ok {
+	if !ok || s.read().secretID(email) != d.secretID(email) {
 		return server, errors.New(missingAccount)
 	}
-	s.refreshMu.Lock()
-	defer s.refreshMu.Unlock()
-	if s.read().secretID(email) != d.secretID(email) {
-		return server, errors.New(missingAccount)
+	if acc, _ := d.account(email); acc.Google {
+		// Old OAuth tokens are never loaded, refreshed or reused as passwords.
+		return server, errors.New(appPasswordRequired)
+	}
+	if err := ctx.Err(); err != nil {
+		return server, err
 	}
 	secret, err := s.secret(d, email)
 	if err != nil {
 		return server, err
 	}
-	if secret.Token == nil {
-		server.Password, server.SMTPPassword = secret.Password, secret.SMTPPassword
-		return server, nil
-	}
-	client, err := s.googleClient(d)
-	if err != nil {
-		return server, err
-	}
-	if secret.Token.Email != email {
-		return server, errors.New(missingAccount)
-	}
-	token, err := client.Refresh(ctx, *secret.Token)
-	if err != nil {
-		return server, err
-	}
-	if token != *secret.Token {
-		secret.Token = &token
-		raw, _ := json.Marshal(secret)
-		if keyring.Set(s.vault(), d.secretID(email), string(raw)) != nil {
-			return server, errors.New(keyError)
-		}
-	}
-	server.OAuthToken = token.AccessToken
+	server.Password, server.SMTPPassword = secret.Password, secret.SMTPPassword
 	return server, nil
 }
 

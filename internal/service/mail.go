@@ -16,51 +16,75 @@ type MailQuery struct {
 	Email  string `json:"email"`
 	Folder string `json:"folder"`
 	ID     string `json:"id,omitempty"`
+	Offset int    `json:"offset,omitempty"`
+	Cached bool   `json:"cached,omitempty"`
 }
 type MailResult struct {
 	Download string            `json:"download,omitempty"`
 	Messages []mailbox.Message `json:"messages"`
+	Warning  string            `json:"warning,omitempty"`
+	More     bool              `json:"more,omitempty"`
 	Error    string            `json:"error"`
 }
 
 func (s *Service) List(ctx context.Context, r MailQuery) MailResult {
+	return s.listWith(ctx, r, nil, nil)
+}
+
+func (s *Service) list(ctx context.Context, r MailQuery, fetch popFetcher) MailResult {
+	return s.listWith(ctx, r, fetch, nil)
+}
+
+func (s *Service) listWith(ctx context.Context, r MailQuery, fetch popFetcher, imap imapLister) MailResult {
 	d := s.read()
 	a, ok := d.account(r.Email)
 	if !ok {
 		return MailResult{Error: missingAccount}
 	}
 	source := physicalFolder(r.Folder)
-	if source == "" {
+	if source == "" || r.Offset < 0 {
 		return MailResult{Error: invalidAction}
 	}
-	items := d.Messages[a.Email]
-	if !a.Local {
-		server, err := s.credentials(ctx, d, a.Email)
-		if err != nil {
-			return MailResult{Error: err.Error()}
-		}
-		limit := 50
-		if source == "inbox" {
-			limit = 100
-		}
-		items, err = mailbox.List(ctx, server, source, limit)
-		if err != nil {
-			return MailResult{Error: err.Error()}
-		}
+	if d.cacheFailed[a.Email] {
+		return MailResult{Error: cacheError}
 	}
 	var out MailResult
-	for _, m := range items {
+	if !a.Local && !r.Cached && r.Offset == 0 {
+		var err error
+		if !d.localMail(a) || r.Folder == "inbox" {
+			_, err = s.syncFolder(ctx, d, a.Email, source, fetch, imap)
+		}
+		current := s.read()
+		if !sameAccount(d, current, a.Email) {
+			return MailResult{Error: missingAccount}
+		}
+		d = current
+		if err != nil {
+			if len(d.Messages[a.Email]) == 0 || err.Error() == appPasswordRequired || err.Error() == diskError {
+				return MailResult{Error: err.Error()}
+			}
+			out.Warning = imapOffline
+			if d.localMail(a) {
+				out.Warning = popOffline
+			}
+		}
+	}
+	for _, m := range d.Messages[a.Email] {
 		if !d.inView(a.Email, r.Folder, m) {
 			continue
+		}
+		if r.Offset > 0 {
+			r.Offset--
+			continue
+		}
+		if !a.Local && len(out.Messages) == 50 {
+			out.More = true
+			break
 		}
 		if source == "inbox" {
 			m.Folder = r.Folder
 		}
-		m.Body, m.Markdown, m.HTML, m.Attachments = "", "", "", nil
-		out.Messages = append(out.Messages, m)
-		if !a.Local && len(out.Messages) == 50 {
-			break
-		}
+		out.Messages = append(out.Messages, listSummary(m))
 	}
 	return out
 }
@@ -71,44 +95,26 @@ func (s *Service) Read(ctx context.Context, r MailQuery) MailResult {
 	if !ok {
 		return MailResult{Error: missingAccount}
 	}
-	source := physicalFolder(r.Folder)
-	if source == "" || r.ID == "" {
-		return MailResult{Error: staleMessage}
+	m, err := s.message(ctx, d, a, r, mailbox.Read)
+	if err != nil {
+		return MailResult{Error: err.Error()}
 	}
-	if !a.Local {
-		server, err := s.credentials(ctx, d, a.Email)
-		if err != nil {
-			return MailResult{Error: err.Error()}
-		}
-		m, err := mailbox.Read(ctx, server, source, r.ID)
-		if err != nil {
-			return MailResult{Error: err.Error()}
-		}
-		if !d.inView(a.Email, r.Folder, m) {
+	if m.Unread && d.localMail(a) {
+		s.write.Lock()
+		defer s.write.Unlock()
+		now := s.read()
+		i := now.localIndex(a.Email, r.Folder, r.ID)
+		if !sameAccount(d, now, a.Email) || i < 0 {
 			return MailResult{Error: staleMessage}
 		}
-		if source == "inbox" {
-			m.Folder = r.Folder
-		}
-		return s.details(m)
-	}
-	// Local reads update the unread flag. Recheck membership under the
-	// writer lock so a stale read cannot undo a concurrent move.
-	s.write.Lock()
-	defer s.write.Unlock()
-	d = s.read()
-	i := d.localIndex(a.Email, r.Folder, r.ID)
-	if i < 0 {
-		return MailResult{Error: staleMessage}
-	}
-	m := d.Messages[a.Email][i]
-	if m.Unread {
-		if err := s.update(func(next *store) { next.Messages[a.Email][i].Unread = false }); err != nil {
+		row := now.Messages[a.Email][i]
+		row.Unread, row.Full = false, false
+		if err := s.changeMail(a.Email, []mailbox.Message{row}, nil, nil); err != nil {
 			return MailResult{Error: diskError}
 		}
 		m.Unread = false
 	}
-	if source == "inbox" {
+	if physicalFolder(r.Folder) == "inbox" {
 		m.Folder = r.Folder
 	}
 	return s.details(m)
@@ -126,8 +132,9 @@ type SaveInput struct {
 	MessageID string        `json:"messageId,omitempty"`
 }
 type Result struct {
-	Chat  *Chat  `json:"chat,omitempty"`
-	Error string `json:"error"`
+	Chat       *Chat  `json:"chat,omitempty"`
+	ReviewSend bool   `json:"reviewSend,omitempty"` // Transient UI intent, never confirmation or chat history.
+	Error      string `json:"error"`
 }
 type ChatID struct {
 	ID string `json:"id"`
@@ -171,13 +178,17 @@ func (s *Service) Chat(ctx context.Context, r ChatInput) Result {
 	if strings.TrimSpace(r.Text) == "" {
 		return Result{Error: "请先输入写信要求"}
 	}
+	sendOnly := compose.SendOnly(r.Text)
 	c := Chat{ID: id(), Email: a.Email, Title: shorten(r.Text, 28)}
 	if r.ID != "" {
 		c, ok = d.chat(r.ID)
 		if !ok {
 			return Result{Error: "找不到这段对话，请重新开始"}
 		}
-		if c.Saved && compose.StartsLetter(r.Text) {
+		if sendOnly && c.Email != a.Email {
+			return Result{Error: "草稿已变更，请重新打开"}
+		}
+		if c.Saved && !sendOnly && compose.StartsLetter(r.Text) {
 			c = Chat{ID: id(), Email: a.Email, Title: shorten(r.Text, 28)}
 		}
 	}
@@ -189,10 +200,7 @@ func (s *Service) Chat(ctx context.Context, r ChatInput) Result {
 		}
 		req.Current = &current
 	}
-	for _, account := range d.Accounts {
-		if !a.Local && account.Local {
-			continue
-		}
+	for _, account := range d.visibleAccounts() {
 		req.Accounts = append(req.Accounts, compose.Address{Email: account.Email, Name: account.Name})
 	}
 	req.Contacts = d.contacts(a)
@@ -200,9 +208,14 @@ func (s *Service) Chat(ctx context.Context, r ChatInput) Result {
 		sender, _ := d.account(email)
 		return d.contacts(sender)
 	}
-	cfg, err := s.model(d.Model)
-	if err != nil {
-		return Result{Error: err.Error()}
+	var cfg compose.Config
+	// Reviewing a saved draft requires neither a model call nor its key.
+	if !sendOnly {
+		var err error
+		cfg, err = s.model(d.Model)
+		if err != nil {
+			return Result{Error: err.Error()}
+		}
 	}
 	res, err := compose.Compose(ctx, req, cfg)
 	if err != nil {
@@ -242,11 +255,25 @@ func (s *Service) Chat(ctx context.Context, r ChatInput) Result {
 			}
 		}
 	}
+	// An editor save, move or previous send invalidates the chat snapshot.
+	// A request to send cannot resurrect it or implicitly switch accounts.
+	review := res.ReviewSend && (res.Ready || c.Saved)
+	if review {
+		turn.Reply = "请在编辑器中核对收件人和正文，确认后才会发送。"
+		if res.English {
+			turn.Reply = "Review the recipient and message in the editor. Sending requires your confirmation."
+		}
+	}
 	c.Turns = append(slices.Clone(c.Turns), turn)
 	if len(c.Turns) > 60 {
 		c.Turns = c.Turns[len(c.Turns)-60:]
 	}
-	return s.commit(ctx, d, c, res.Ready)
+	if ctx.Err() != nil {
+		return Result{Error: "操作已取消，请刷新后重试"}
+	}
+	out := s.commit(ctx, d, c, res.Ready)
+	out.ReviewSend = review && out.Chat != nil && out.Chat.Saved
+	return out
 }
 
 func (s *Service) Save(ctx context.Context, r SaveInput) Result {
@@ -297,7 +324,7 @@ func (s *Service) saveDraft(ctx context.Context, d store, c Chat) (mailbox.Messa
 		return mailbox.Message{}, errors.New("请检查主题与正文内容或长度")
 	}
 	m := mailbox.Message{ID: c.MessageID, From: v.From, To: v.To, Subject: v.Subject, Body: v.Body, Preview: shorten(v.Body, 120), Date: time.Now(), Folder: "drafts"}
-	if !a.Local {
+	if !d.localMail(a) {
 		server, err := s.credentials(ctx, d, a.Email)
 		if err != nil {
 			return m, err
@@ -306,15 +333,19 @@ func (s *Service) saveDraft(ctx context.Context, d store, c Chat) (mailbox.Messa
 	}
 	if m.ID == "" {
 		m.ID = id()
-	} else if !slices.ContainsFunc(d.Messages[a.Email], func(prev mailbox.Message) bool { return prev.ID == m.ID && prev.Folder == "drafts" }) {
+	} else if i := d.localIndex(a.Email, "drafts", m.ID); i < 0 {
 		return m, errors.New("原草稿不存在，请刷新草稿箱")
+	} else {
+		m.Starred = d.Messages[a.Email][i].Starred
 	}
 	return m, nil
 }
 
 func (s *Service) commit(ctx context.Context, d store, c Chat, save bool) Result {
 	a, _ := d.account(c.Email)
+	local := d.localMail(a)
 	var m mailbox.Message
+	oldID := c.MessageID
 	if save {
 		var err error
 		m, err = s.saveDraft(ctx, d, c)
@@ -325,17 +356,22 @@ func (s *Service) commit(ctx context.Context, d store, c Chat, save bool) Result
 		c.Saved = true
 		c.Warning = m.Warning
 	}
-	err := s.update(func(d *store) {
-		if save && a.Local {
-			items := slices.DeleteFunc(d.Messages[a.Email], func(item mailbox.Message) bool { return item.ID == m.ID })
-			d.Messages[a.Email] = append([]mailbox.Message{m}, items...)
+	var put []mailbox.Message
+	var remove []string
+	if save {
+		m.Full = true
+		put = []mailbox.Message{m}
+		if oldID != "" && oldID != m.ID && m.Warning == "" {
+			remove = []string{oldID}
 		}
+	}
+	err := s.changeMail(a.Email, put, remove, func(d *store) {
 		d.Chats = slices.DeleteFunc(d.Chats, func(prev Chat) bool { return prev.ID == c.ID })
 		d.Chats = append([]Chat{c}, d.Chats...)
 		d.Prefs.Email = c.Email
 	})
 	if err != nil {
-		if save && !a.Local {
+		if save && !local {
 			return Result{Error: "草稿已写入远程邮箱，但本地记录保存失败。请刷新草稿箱，避免重复保存"}
 		}
 		return Result{Error: diskError}

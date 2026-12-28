@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/herlanai/omnimail/internal/mailbox"
@@ -39,18 +40,19 @@ type Receipt struct {
 func (s *Service) Compose(ctx context.Context, r WriteInput) Receipt {
 	return s.writeLetter(ctx, r, false)
 }
+
 func (s *Service) Send(ctx context.Context, r WriteInput) Receipt {
-	if !r.Confirm {
-		return Receipt{Error: "请先核对收件人并确认发送"}
-	}
-	return s.writeLetter(ctx, r, true)
+	return runSend(ctx, r.Confirm, func(ctx context.Context) Receipt {
+		return s.writeLetter(ctx, r, true)
+	})
 }
-func (s *Service) uploaded(key string) *Letter {
+
+func (s *Service) uploaded(ctx context.Context, key string) *Letter {
 	t := &s.transfers
 	t.Lock()
 	defer t.Unlock()
 	f := t.items[key]
-	if f == nil || f.download || time.Now().After(f.expires) {
+	if ctx.Err() != nil || f == nil || f.download || time.Now().After(f.expires) {
 		return nil
 	}
 	delete(t.items, key)
@@ -95,9 +97,26 @@ func (l *Letter) validate(send bool) error {
 	return nil
 }
 func (s *Service) writeLetter(ctx context.Context, r WriteInput, send bool) Receipt {
+	return s.writeLetterWith(ctx, r, send, mailbox.Send)
+}
+
+type smtpSubmit func(context.Context, mailbox.Account, mailbox.Message) (mailbox.Message, error)
+
+func (s *Service) writeLetterWith(ctx context.Context, r WriteInput, send bool, submit smtpSubmit) Receipt {
+	return s.writeWith(ctx, r, send, submit, mailbox.DeleteDraft)
+}
+
+func (s *Service) writeWith(ctx context.Context, r WriteInput, send bool, submit smtpSubmit, cleanup func(context.Context, mailbox.Account, string) error) Receipt {
 	l := r.Letter
 	if r.Upload != "" {
-		l = s.uploaded(r.Upload)
+		l = s.uploaded(ctx, r.Upload)
+	} else if l != nil {
+		snapshot := *l
+		snapshot.Attachments = slices.Clone(l.Attachments)
+		l = &snapshot
+	}
+	if send && ctx.Err() != nil {
+		return Receipt{Error: sendCanceled}
 	}
 	if l == nil {
 		return Receipt{Error: transferError}
@@ -106,18 +125,36 @@ func (s *Service) writeLetter(ctx context.Context, r WriteInput, send bool) Rece
 	if err := l.validate(send); err != nil {
 		return Receipt{Error: err.Error()}
 	}
-	s.write.Lock()
-	defer s.write.Unlock()
+	var edited atomic.Bool
+	if send {
+		key := submissionKey(l)
+		if _, taken := s.sending.LoadOrStore(key, &edited); taken {
+			return Receipt{Error: sendingAlready}
+		}
+		defer s.sending.Delete(key)
+	} else {
+		s.write.Lock()
+		defer s.write.Unlock()
+	}
 	d := s.read()
+	if send && ctx.Err() != nil {
+		return Receipt{Error: sendCanceled}
+	}
 	a, ok := d.account(l.From)
 	if !ok || a.Email != l.From {
 		return Receipt{Error: missingAccount}
 	}
 	m := mailbox.Message{ID: l.ID, From: a.Email, FromName: a.Name, To: l.To, Cc: l.Cc, Bcc: l.Bcc, Subject: l.Subject, Body: l.Body, Markdown: l.Markdown, HTML: l.HTML, Attachments: l.Attachments, Date: time.Now(), Folder: "drafts", Preview: shorten(l.Body, 120)}
-	if a.Local {
-		if l.ID != "" && !slices.ContainsFunc(d.Messages[a.Email], func(prev mailbox.Message) bool { return prev.Folder == "drafts" && prev.ID == l.ID }) {
+	local := d.localMail(a)
+	if (local || send) && l.ID != "" {
+		i := d.localIndex(a.Email, "drafts", l.ID)
+		if i < 0 {
 			return Receipt{Error: "原草稿不存在，请刷新草稿箱"}
 		}
+		m.Starred = !send && d.Messages[a.Email][i].Starred
+	}
+	// POP3 stores drafts locally, but only a demo account can simulate sending.
+	if a.Local || local && !send {
 		if send || l.ID == "" {
 			m.ID = id()
 		}
@@ -133,10 +170,16 @@ func (s *Service) writeLetter(ctx context.Context, r WriteInput, send bool) Rece
 			if server.SMTPHost == "" {
 				return Receipt{Error: "请先在邮箱设置中配置 SMTP 服务器"}
 			}
-			m, err = mailbox.Send(ctx, server, m)
-			if err == nil && l.ID != "" {
-				if e := mailbox.DeleteDraft(ctx, server, l.ID); e != nil {
-					m.Warning += e.Error()
+			if !sameAccount(d, s.read(), a.Email) {
+				return Receipt{Error: missingAccount}
+			}
+			m, err = submit(ctx, server, m)
+			if err == nil && !local && l.ID != "" {
+				now := s.read()
+				if sameAccount(d, now, a.Email) && now.localIndex(a.Email, "drafts", l.ID) >= 0 {
+					if e := cleanup(ctx, server, l.ID); e != nil {
+						m.Warning += e.Error()
+					}
 				}
 			}
 		} else {
@@ -146,11 +189,27 @@ func (s *Service) writeLetter(ctx context.Context, r WriteInput, send bool) Rece
 			return Receipt{Error: err.Error()}
 		}
 	}
-	err := s.update(func(d *store) {
-		d.Prefs.Email = a.Email
-		if a.Local {
-			items := slices.DeleteFunc(d.Messages[a.Email], func(prev mailbox.Message) bool { return prev.Folder == "drafts" && prev.ID == l.ID })
-			d.Messages[a.Email] = append([]mailbox.Message{m}, items...)
+	// SMTP, the Sent copy and remote cleanup all run outside the writer.
+	// Only reconcile the confirmed submission with the current mailbox now.
+	if send {
+		s.write.Lock()
+		defer s.write.Unlock()
+		now := s.read()
+		if !sameAccount(d, now, a.Email) {
+			return Receipt{ID: m.ID, Warning: sentAccountChanged}
+		}
+		if l.ID != "" && (edited.Load() || now.localIndex(a.Email, "drafts", l.ID) < 0) {
+			l.ID = "" // A newer or moved draft is independent of this receipt.
+		}
+	}
+	var remove []string
+	if l.ID != "" && l.ID != m.ID && (local || m.Warning == "") {
+		remove = []string{l.ID}
+	}
+	m.Full = true
+	err := s.changeMail(a.Email, []mailbox.Message{m}, remove, func(d *store) {
+		if !send {
+			d.Prefs.Email = a.Email
 		}
 		// The old conversational draft is now a snapshot. Future turns must
 		// create a separate draft and never overwrite the hand-edited version.
@@ -164,7 +223,7 @@ func (s *Service) writeLetter(ctx context.Context, r WriteInput, send bool) Rece
 		}
 	})
 	if err != nil {
-		if a.Local {
+		if a.Local || local && !send {
 			return Receipt{Error: diskError}
 		}
 		m.Warning += "邮箱操作已完成，但本地记录保存失败，请勿重复提交"

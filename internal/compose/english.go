@@ -42,7 +42,7 @@ func englishTurn(text string, d Draft) english {
 }
 
 var (
-	sendOnlyEN      = regexp.MustCompile(`(?i)^(?:please )?(?:send|send off)(?: it| this| the email| this email| the draft)?(?: now| please)?$`)
+	sendOnlyEN      = regexp.MustCompile(`(?i)^(?:(?:please|could you|can you) )*(?:send|send off)(?: it| this| (?:this |the )?(?:email|draft|message))?(?: now| please)?$`)
 	startEN         = regexp.MustCompile(`(?i)^(?:please )?(?:(?:write|draft|compose|send) (?:to |(?:(?:a|an|another|new) )*(?:email|letter|message)\b)|(?:email|thank|invite|reply to)\s+)`)
 	fromEN          = regexp.MustCompile(`(?i)\b(?:from|(?:change |set )?(?:the )?sender(?: to)?|use|using|via|switch to)(?:\s*:\s*|\s+)(?:my )?<?([^\s<>,;]+)>?(?: (?:email(?: (?:account|address))?|account|mailbox|address)\b)?`)
 	subjectEN       = regexp.MustCompile(`(?i)\b(?:(?:with|set|change|update)\s+)?(?:the\s+)?subject\b(?: line)?(?:\s+(?:is|to|of))?\s*:?\s*(?:"([^"]+)"|“([^”]+)”|([^,;\r\n]+))`)

@@ -103,3 +103,9 @@ dialog.ce-modal.writing-assist {
     display: none;
   }
 }
+@media (max-width: 380px) {
+  .writing-assist .ce-selector button {
+    font-size: 11px;
+    padding-inline: 1px;
+  }
+}

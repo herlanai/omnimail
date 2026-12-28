@@ -1,4 +1,5 @@
-import { mergeAttributes, type Editor } from "@tiptap/core"
+import { generateHTML, mergeAttributes, type Editor, type JSONContent } from "@tiptap/core"
+import type { Node } from "@tiptap/pm/model"
 import StarterKit from "@tiptap/starter-kit"
 import { Markdown } from "@tiptap/markdown"
 import { TableKit } from "@tiptap/extension-table"
@@ -50,7 +51,7 @@ export function isMarkdown(text: string) {
   return /^(?:#{1,6} |\x60{3}|> |[-*+] |\d+\. |\|.+\|)|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:/m.test(text)
 }
 
-function paragraphs(text: string) {
+export function paragraphs(text: string): JSONContent[] {
   // A blank line is a paragraph break in a plain email. Keep individual
   // newlines as hard breaks so addresses and signatures keep their shape.
   return text.split(/\r?\n\r?\n/).map((p) => ({
@@ -66,23 +67,73 @@ function paragraphs(text: string) {
 
 export function initialBody(markdown: string | undefined, text: string) {
   if (markdown) return { content: markdown, contentType: "markdown" as const }
-  // Keep the quoted original as literal text, even if it contains markup.
-  const quoted =
-    text.startsWith("\n\n> ") &&
-    text
-      .slice(2)
-      .split("\n")
-      .every((line) => line.startsWith("> "))
-  const content = quoted
-    ? [{ type: "paragraph" }, { type: "blockquote", content: paragraphs(text.slice(2).replace(/^> /gm, "")) }]
-    : paragraphs(text)
+  // A reply may already contain an AI suggestion. Keep both it and the
+  // quoted message literal, and only group a fully prefixed trailing quote.
+  text = text.replace(/\r\n?/g, "\n")
+  const split = text.search(/(?:^|\n\n)> /)
+  const quote = split < 0 ? "" : text.slice(split).trimStart().replace(/\n+$/, "")
+  const content =
+    quote && quote.split("\n").every((line) => /^>(?: |$)/.test(line))
+      ? [
+          ...paragraphs(text.slice(0, split)),
+          { type: "blockquote", content: paragraphs(quote.replace(/^> ?/gm, "")) },
+        ]
+      : paragraphs(text)
   return { content: { type: "doc", content }, contentType: "json" as const }
+}
+
+export type MailQuote = { index: number; original: string; empty: boolean }
+
+// Recognize the live document, including replies restored from Markdown.
+// A reply subject alone is never a reason to send the user's text as the original.
+export function mailQuote(doc: Node, subject: string): MailQuote | undefined {
+  let empty = true
+  const forwardSubject = /^(?:fwd?|转发)\s*[:：]/i.test(subject.trim())
+  const replySubject = /^(?:re|回复|答复)\s*[:：]/i.test(subject.trim())
+  let fallback: MailQuote | undefined
+  for (let index = 0; index < doc.childCount; index++) {
+    const node = doc.child(index)
+    if (node.type.name === "blockquote") {
+      const text = node
+        .textBetween(0, node.content.size, "\n\n", (leaf) => (leaf.type.name === "hardBreak" ? "\n" : ""))
+        .trim()
+      const header = text.split("\n", 1)[0].trim()
+      const forwarded =
+        /^(?:-+\s*)?(?:转发邮件|Forwarded message|Begin forwarded message)(?:\s*-+|[:：])?$/i.test(header)
+      const caption = /^(?:-+\s*)?(?:原邮件|原始邮件|Original message)(?:\s*-+)?$/i.test(header)
+      const attribution = /^(?:On .+ wrote|在.+写道)\s*[:：]$/i.test(header)
+      if (forwarded) return { index, empty, original: "" }
+      if (caption || attribution || forwardSubject || replySubject) {
+        let original = text
+        if (caption || /^(?:From|发件人)\s*[:：]/i.test(header)) {
+          // OmniMail's first paragraph contains caption, address/date and
+          // subject. Never fall back to the header if there is no body.
+          const end = text.search(/\n[ \t]*\n/)
+          original = end < 0 ? "" : text.slice(end).trim()
+        } else if (attribution) {
+          original = text.slice(header.length).trim()
+        }
+        const quote = { index, empty, original: forwardSubject ? "" : original }
+        // A user-authored quote can precede the actual message in a reply.
+        // Prefer an explicit mail header over the subject-only fallback.
+        if (caption || attribution) return quote
+        fallback ??= quote
+      }
+    }
+    if (node.type.name !== "paragraph" || node.textContent.trim()) empty = false
+  }
+  return fallback
+}
+
+export function replyDocument(text: string, quote: JSONContent[]): JSONContent {
+  return { type: "doc", content: [...paragraphs(text), ...quote] }
 }
 
 // Mail clients do not load the editor stylesheet. Inline a small set of
 // presentation rules, and turn interactive checkboxes into printable marks.
-export function mailBody(editor: Editor) {
-  const doc = new DOMParser().parseFromString(editor.getHTML(), "text/html")
+export function mailBody(editor: Editor, content?: JSONContent) {
+  const source = content ? generateHTML(content, extensions) : editor.getHTML()
+  const doc = new DOMParser().parseFromString(source, "text/html")
   const css: Record<string, string> = {
     p: "margin:0 0 12px",
     h1: "font-size:26px",
@@ -136,5 +187,5 @@ export function mailBody(editor: Editor) {
       quote.textContent = (quote.textContent ?? "").trimEnd().replace(/^/gm, "> ") + "\n\n"
     })
   const body = (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim()
-  return { body, html, markdown: editor.getMarkdown() }
+  return { body, html, markdown: content ? editor.markdown!.serialize(content) : editor.getMarkdown() }
 }

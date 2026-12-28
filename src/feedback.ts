@@ -51,51 +51,28 @@ const messages = new Map(
       "SMTP sign-in failed. Check the sending account, app password and whether SMTP is enabled.",
     "请先在邮箱设置中配置 SMTP 服务器": "Set up an SMTP server in account settings first.",
 
-    // Google OAuth and Gmail
-    "请先配置 Google 桌面应用": "Set up the Google desktop app first.",
-    "更换 OAuth 应用前请先移除已授权的 Google 账号":
-      "Remove connected Google accounts before switching OAuth apps.",
-    "请填写 Google Client Secret": "Enter the Google client secret.",
-    "请填写 Google 桌面应用的 OAuth Client ID": "Enter your Google desktop app’s OAuth client ID.",
-    "请检查 Google 桌面应用的 Client Secret": "Check your Google desktop app’s client secret.",
-    "已有 Google 授权正在进行": "Google sign-in is already in progress.",
-    "请选择原 Google 账号重新授权": "Use the original Google account to reconnect.",
-    "Google 授权已取消，请重试": "Google authorization canceled. Try again.",
-    "Google 邮箱授权无效，请重新连接 Google 账号":
-      "Gmail authorization is invalid. Reconnect your Google account.",
-    无法打开系统浏览器: "Can’t open the default browser.",
-    "无法启动本地 Google 登录回调，请检查系统网络权限":
-      "Can’t start the local Google sign-in callback. Check your system’s network permissions.",
-    "登录校验失败，请返回 OmniMail 重新登录":
-      "Sign-in verification failed. Return to OmniMail and sign in again.",
-    无效的授权响应: "Invalid authorization response.",
-    "本地 Google 登录服务已停止，请重试": "The local Google sign-in service stopped. Try again.",
-    "无法打开系统浏览器，请检查默认浏览器设置":
-      "Can’t open your browser. Check your default browser settings.",
-    "已取消 Google 授权，请重新登录": "Google authorization canceled. Sign in again.",
-    "Google 授权已失效，请重新登录": "Google authorization expired. Sign in again.",
-    "Google 授权操作已超时或取消": "Google authorization timed out or was canceled.",
-    "无法创建 Google 授权请求": "Can’t create the Google authorization request.",
-    "无法连接 Google 服务，请检查网络后重试": "Can’t reach Google. Check your connection and try again.",
-    "Google 返回的内容无效，请重试": "Google returned an invalid response. Try again.",
-    "Google 拒绝了应用凭据，请检查桌面应用的 Client ID 和 Client Secret":
-      "Google rejected the app credentials. Check the desktop app’s client ID and client secret.",
-    "无法刷新 Google 授权，请重新登录": "Can’t refresh Google authorization. Sign in again.",
-    "Google 授权码交换失败，请检查桌面应用配置后重新登录":
-      "Google’s authorization code exchange failed. Check the desktop app settings and sign in again.",
-    "Google 未返回有效的访问令牌，请重新登录": "Google didn’t return a valid access token. Sign in again.",
-    "请重新登录 Google 并勾选完整的 Gmail 邮件权限": "Sign in to Google again and grant full Gmail access.",
-    "未获得 Gmail 离线授权，请重新登录 Google":
-      "Gmail offline access wasn’t granted. Sign in to Google again.",
-    "Gmail 拒绝访问，请确认该 Google Cloud 项目已启用 Gmail API，且账号允许邮件访问":
-      "Gmail denied access. Enable the Gmail API in your Google Cloud project and check the account’s mail permissions.",
-    "Gmail 请求过于频繁，请稍后重试": "Too many Gmail requests. Try again later.",
-    "暂时无法读取 Gmail 账号，请稍后重新登录":
-      "Can’t access the Gmail account right now. Sign in again later.",
-    "Gmail 账号响应无效，请检查网络后重试":
-      "Invalid Gmail account response. Check your connection and try again.",
-    "Google 未返回有效的 Gmail 邮箱地址": "Google didn’t return a valid Gmail address.",
-    "Google 授权撤销失败，请稍后重试": "Can’t revoke Google access. Try again later.",
+    "请编辑此邮箱并填写 Gmail 应用专用密码": "Edit this account and enter a Gmail app password.",
+    "请选择 IMAP 或 POP3 收信协议": "Select IMAP or POP3 for incoming mail.",
+    请检查收信服务器地址和端口: "Check the incoming server address and port.",
+    "请检查 SMTP 服务器地址和端口": "Check the SMTP server address and port.",
+    "无法连接 POP3 服务器，请检查主机、TLS 设置和网络":
+      "Can’t connect to POP3. Check the host, TLS settings and network.",
+    "POP3 登录失败，请确认已开启 POP3 并使用客户端授权码":
+      "POP3 sign-in failed. Check that POP is enabled and use an app password.",
+    "POP3 服务器必须支持 UIDL，才能避免重复收取":
+      "This POP3 server must support UIDL to avoid duplicate downloads.",
+    "POP3 邮件标识列表无效或过大": "The POP3 message list is invalid or too large.",
+    "POP3 邮件读取失败，请稍后重试": "Couldn’t download POP3 mail. Try again later.",
+    "邮件超过 10 MB，请在原邮箱查看": "This message exceeds 10 MB. Open it in webmail.",
+    "IMAP 同步失败，正在显示本机邮件": "Couldn’t sync IMAP. Showing cached messages.",
+    "无法读取此邮箱的本机缓存，请检查磁盘空间与文件权限":
+      "Can’t open this account’s mail cache. Check disk space and file permissions.",
+    "POP3 收取失败，正在显示本机邮件": "Couldn’t refresh POP3. Showing local mail.",
+    "无法读取本机邮件，请刷新收件箱或在原邮箱查看":
+      "Can’t open this local message. Refresh the Inbox or check webmail.",
+    "邮件过大，请在原邮箱查看完整正文和附件":
+      "This message is too large. Open it in webmail to see the full text and attachments.",
+    "账号已移除，但未能清除本机邮件缓存": "Account removed, but the local mail cache could not be cleared.",
 
     // Mail folders and reading
     "无法打开此文件夹，请检查网页版邮箱的 IMAP 访问设置":
@@ -117,6 +94,10 @@ const messages = new Map(
 
     // Writing and validation
     请先核对收件人并确认发送: "Review the recipients and confirm before sending.",
+    "发送任务过多，请稍后再发送": "Too many messages are being sent. Try again later.",
+    "这封邮件正在发送，请勿重复提交": "This message is already being sent. Don’t send it again.",
+    "邮件已提交，账号已变更，请在原邮箱查看发送结果":
+      "Message submitted. The account has changed. Check your original mailbox.",
     请检查邮件内容或长度: "Check the message content and length.",
     请检查主题与正文内容或长度: "Check the subject and body for invalid characters or excessive length.",
     请填写收件人邮箱地址: "Enter a recipient’s email address.",
@@ -183,6 +164,13 @@ const messages = new Map(
     "内容太长，请精简后再试": "Please shorten your message and try again.",
     "我只会帮你写草稿。请在邮箱里核对内容后手动发送。":
       "I can prepare a draft. Please review and send it in your mail app.",
+    "请先准备一封完整的草稿，或从草稿箱打开要发送的邮件。":
+      "Prepare a complete draft first, or open one from Drafts.",
+    "请在编辑器中核对收件人和正文，确认后才会发送。":
+      "Review the recipient and message in the editor. Sending requires your confirmation.",
+    "请移除内嵌图片或文件后再使用 AI 写作。": "Remove inline images or files before using AI writing.",
+    "请先在设置中配置 AI 模型。": "Set up an AI model in Settings first.",
+    "写作已取消或超时。": "Writing was canceled or timed out.",
     "邮件内容过长或包含无效字符，请修改后重试":
       "Please shorten the draft or remove invalid characters and try again.",
     "请先添加发件邮箱，再告诉我用哪个地址写信。": "Please connect the account you'd like to write from.",

@@ -5,9 +5,10 @@ import { closeHistory } from "@tiptap/pm/history"
 import { Check, ChevronRight, Settings2, Sparkles } from "lucide-react"
 import { call, getError, type Session } from "./api"
 import { useLocale } from "./locale"
+import { paragraphs, type MailQuote } from "./mail-format"
 import "./writing-assist.css"
 
-type Mode = "polish" | "shorten" | "translate" | "custom"
+type Mode = "reply" | "polish" | "shorten" | "translate" | "custom"
 
 function mapImages(node: JSONContent, visit: (image: JSONContent) => JSONContent): JSONContent {
   if (node.type === "image") return visit(node)
@@ -17,14 +18,19 @@ function mapImages(node: JSONContent, visit: (image: JSONContent) => JSONContent
 
 // Keep the exact document and range from before the dialog took focus. Image
 // attributes (including URLs, titles and inline bytes) never enter the prompt.
-function snapshot(editor: Editor) {
+function snapshot(editor: Editor, quote?: MailQuote) {
   const { selection, doc } = editor.state
   const { from, to, $from, $to } = selection
   const inline = $from.sameParent($to) && $from.parent.isTextblock
   let source: JSONContent = doc.toJSON()
+  let original: JSONContent[] | undefined
   if (!selection.empty) {
     const content = doc.slice(from, to).content.toJSON() ?? []
     source = { type: "doc", content: inline ? [{ type: "paragraph", content }] : content }
+  } else if (quote) {
+    // Keep the entire quote intact. Only the reply task receives its stripped
+    // plain text. Writing tasks operate on the new text or explicit selection.
+    original = source.content?.splice(quote.index)
   }
   const images = new Map<string, JSONContent>()
   // MailImage intentionally omits non-embedded URLs when serializing. Use
@@ -38,7 +44,8 @@ function snapshot(editor: Editor) {
   const body = editor
     .markdown!.serialize(text)
     .replace(new RegExp(prefix + "(\\d+)", "g"), "![](local-image-$1)")
-  return { doc, range: selection.empty ? null : { from, to }, inline, images, body }
+  const reply = selection.empty && quote?.empty ? quote.original : ""
+  return { doc, range: selection.empty ? null : { from, to }, inline, images, body, original, reply }
 }
 
 // Also catch data URLs typed as plain text, in the instructions or in links.
@@ -52,24 +59,35 @@ function containsData(value: string) {
 
 export function WritingAssist({
   editor,
+  quote,
   session,
   close,
 }: {
   editor: Editor
+  quote?: MailQuote
   session: Session
   close: () => void
 }) {
   const { t, en } = useLocale()
   const { model } = session.state
-  const [source] = useState(() => snapshot(editor))
-  const [mode, setMode] = useState<Mode>(source.body.trim() ? "polish" : "custom")
+  const [source] = useState(() => snapshot(editor, quote))
+  const [mode, setMode] = useState<Mode>(source.reply ? "reply" : source.body.trim() ? "polish" : "custom")
   const [instruction, setInstruction] = useState("")
   const [result, setResult] = useState<string | null>(null)
+  const [plainReply, setPlainReply] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const empty = !source.body.trim()
-  const scope = source.range ? t("选中内容", "Selection") : t("邮件正文", "Message body")
-  const body = result ?? source.body
+  const replying = mode === "reply"
+  const scope = replying
+    ? t("原信正文", "Original message")
+    : source.range
+      ? t("选中内容", "Selection")
+      : source.original
+        ? t("新写内容（不含原信）", "New text only")
+        : t("邮件正文", "Message body")
+  const editable = result ?? source.body
+  const body = replying ? source.reply : editable
   const ready = !busy && (mode === "custom" ? !!instruction.trim() : !!body.trim())
 
   async function generate() {
@@ -106,7 +124,8 @@ export function WritingAssist({
         return
       }
       setResult(reply.body)
-      setInstruction("")
+      setPlainReply(replying)
+      if (!replying) setInstruction("")
     } catch (e) {
       setError(getError(e))
     } finally {
@@ -122,7 +141,10 @@ export function WritingAssist({
     }
     try {
       const remaining = new Map(source.images)
-      const parsed = mapImages(editor.markdown!.parse(result), (node) => {
+      const suggestion = plainReply
+        ? { type: "doc", content: paragraphs(result) }
+        : editor.markdown!.parse(result)
+      const parsed = mapImages(suggestion, (node) => {
         const src = node.attrs?.src
         const image = remaining.get(src)
         if (!image) throw new Error()
@@ -134,6 +156,7 @@ export function WritingAssist({
       const inline = source.inline && blocks.length === 1 && blocks[0].type === "paragraph"
       const content = inline ? blocks[0].content : blocks
       if (!content?.length) throw new Error()
+      if (source.original) parsed.content = [...blocks, ...source.original]
       // Isolate this replacement from typing immediately before and after it.
       editor.view.dispatch(closeHistory(editor.state.tr))
       const ok = source.range
@@ -153,8 +176,9 @@ export function WritingAssist({
     }
   }
 
-  const hint =
-    mode === "translate"
+  const hint = replying
+    ? t("可选，例如，告诉对方明天下午两点有空", "Optional, e.g. say you’re free tomorrow at 2 pm")
+    : mode === "translate"
       ? t(
           "例如，翻译成英文，保留产品名称",
           "For example, translate into French and keep product names unchanged",
@@ -166,13 +190,15 @@ export function WritingAssist({
           )
         : t("可选，例如，语气更亲切一些", "Optional, e.g. use a warmer tone")
 
+  const instructions = replying ? t("回复要求", "Reply instructions") : t("写作要求", "Instructions")
+  const context = replying ? source.reply : source.body
   return (
     <Dialog
       open
       title={
         <span className="writing-title">
           <Sparkles size={19} />
-          {t("AI 写作", "AI writing")}
+          {source.reply ? t("AI 回复", "AI reply") : t("AI 写作", "AI writing")}
         </span>
       }
       onOpenChange={(open) => {
@@ -209,24 +235,26 @@ export function WritingAssist({
             aria-label={t("写作任务", "Writing task")}
             value={mode}
             onValueChange={(value) => {
+              if (replying || value === "reply") setInstruction("")
               setMode(value as Mode)
               setError("")
             }}
             items={[
-              { label: t("润色", "Polish"), value: "polish", disabled: busy || !body.trim() },
-              { label: t("精简", "Shorten"), value: "shorten", disabled: busy || !body.trim() },
-              { label: t("翻译", "Translate"), value: "translate", disabled: busy || !body.trim() },
+              ...(source.reply ? [{ label: t("回复", "Reply"), value: "reply", disabled: busy }] : []),
+              { label: t("润色", "Polish"), value: "polish", disabled: busy || !editable.trim() },
+              { label: t("精简", "Shorten"), value: "shorten", disabled: busy || !editable.trim() },
+              { label: t("翻译", "Translate"), value: "translate", disabled: busy || !editable.trim() },
               { label: t("自由写作", "Custom"), value: "custom", disabled: busy },
             ]}
           />
-          {!empty && (
+          {!!context.trim() && (
             <details className="writing-source">
               <summary>
                 <ChevronRight size={15} />
                 <strong>{scope}</strong>
-                <span>{source.body}</span>
+                <span>{context}</span>
               </summary>
-              <pre>{source.body}</pre>
+              <pre>{context}</pre>
             </details>
           )}
           {result !== null && (
@@ -244,9 +272,9 @@ export function WritingAssist({
               />
             </Field>
           )}
-          <Field label={t("写作要求", "Instructions")}>
+          <Field label={instructions}>
             <Textarea
-              aria-label={t("写作要求", "Instructions")}
+              aria-label={instructions}
               data-ce-autofocus
               disabled={busy}
               rows={2}
@@ -270,13 +298,17 @@ export function WritingAssist({
           </Field>
           <p className="writing-notice">
             {t("点击生成后，", "When you generate, ")}
-            {result !== null
-              ? t("当前结果和要求", "the current result and instructions")
-              : empty
-                ? t("写作要求", "your instructions")
-                : source.range
-                  ? t("选中文字和要求", "the selected text and instructions")
-                  : t("正文和要求", "the body and instructions")}
+            {replying
+              ? t("原信正文和回复要求", "the original message text and reply instructions")
+              : result !== null
+                ? t("当前结果和要求", "the current result and instructions")
+                : empty
+                  ? t("写作要求", "your instructions")
+                  : source.range
+                    ? t("选中文字和要求", "the selected text and instructions")
+                    : source.original
+                      ? t("新写内容和要求（不含原信）", "only the new text and instructions")
+                      : t("正文和要求", "the body and instructions")}
             {t("会提交给 ", " go to ")}
             <strong>{model.name}</strong>
             {t("。图片和附件不会提交。", ". Images and attachments stay local.")}
@@ -293,18 +325,24 @@ export function WritingAssist({
               <Sparkles size={15} />
               {busy
                 ? t("生成中", "Writing…")
-                : result === null
-                  ? t("生成", "Generate")
-                  : t("继续生成", "Refine")}
+                : replying
+                  ? result === null
+                    ? t("生成回复", "Draft reply")
+                    : t("重新生成", "Regenerate")
+                  : result === null
+                    ? t("生成", "Generate")
+                    : t("继续生成", "Refine")}
             </Button>
             {result !== null && (
               <Button variant="primary" disabled={busy || !result.trim()} onClick={apply}>
                 <Check size={15} />
                 {source.range
                   ? t("替换选区", "Replace selection")
-                  : empty
-                    ? t("插入正文", "Insert")
-                    : t("替换正文", "Replace body")}
+                  : source.reply
+                    ? t("插入回复", "Insert reply")
+                    : empty
+                      ? t("插入正文", "Insert")
+                      : t("替换正文", "Replace body")}
               </Button>
             )}
           </div>

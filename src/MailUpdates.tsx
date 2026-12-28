@@ -1,0 +1,142 @@
+import { useEffect, useEffectEvent, useState } from "react"
+import { OmniWebEvents } from "@omnigo/client"
+import { IconButton, Surface } from "@openvibekit/ceraui"
+import { ArrowRight, MailPlus, X } from "lucide-react"
+import type { Account } from "./api"
+import type { Events } from "./services.gen"
+import { useLocale } from "./locale"
+import "./mail-updates.css"
+
+type Arrival = Events["mail.updated"]
+type Props = {
+  accounts: Account[] | null
+  busy: boolean
+  changed: (emails?: ReadonlySet<string>) => void
+  open: (email: string) => void
+}
+
+export function MailUpdates({ accounts, busy, changed, open }: Props) {
+  const [arrivals, setArrivals] = useState<Arrival[]>([])
+  const enabled = accounts?.some((a) => !a.local)
+  const live = (email: string) => accounts?.some((a) => !a.local && a.email === email)
+  useEffect(() => {
+    if (arrivals.some((item) => !live(item.email))) setArrivals(arrivals.filter((item) => live(item.email)))
+  }, [accounts, arrivals])
+  const notify = useEffectEvent((event: Arrival) => {
+    if (!event || !live(event.email)) return false
+    if (Number.isSafeInteger(event.newCount) && event.newCount > 0) {
+      setArrivals((list) => {
+        const previous = list.find((item) => item.email === event.email)
+        const newCount = event.newCount + (previous?.newCount ?? 0)
+        return [{ email: event.email, newCount }, ...list.filter((item) => item !== previous)].slice(0, 3)
+      })
+    }
+    return true
+  })
+  const update = useEffectEvent(changed)
+  useEffect(() => {
+    if (!enabled) return
+    const events = new OmniWebEvents<Events>()
+    let disposed = false
+    let retry: number | undefined
+    let flush: number | undefined
+    let delay = 1000
+    let changedEmails: Set<string> | undefined = new Set()
+    function schedule(email?: string) {
+      if (email) changedEmails?.add(email)
+      else changedEmails = undefined
+      if (flush !== undefined) return
+      flush = window.setTimeout(() => {
+        flush = undefined
+        update(changedEmails)
+        changedEmails = new Set()
+      }, 80)
+    }
+    function connect() {
+      const subscription = events.on("mail.updated", (event) => {
+        if (notify(event)) schedule(event.email)
+      })
+      // The stream has no replay. Reconcile the local snapshot after a gap.
+      void subscription.ready.then(
+        () => {
+          if (!disposed && retry !== undefined) schedule()
+          delay = 1000
+        },
+        () => {},
+      )
+      void subscription.done.catch(() => {
+        if (disposed) return
+        retry = window.setTimeout(connect, delay)
+        delay = Math.min(30000, delay * 2)
+      })
+    }
+    connect()
+    return () => {
+      disposed = true
+      window.clearTimeout(retry)
+      window.clearTimeout(flush)
+      events.close()
+    }
+  }, [enabled])
+  if (!arrivals.length) return null
+  return (
+    <div className="mail-alerts" role="status">
+      {arrivals
+        .filter((item) => live(item.email))
+        .map((item) => (
+          <NewMail
+            key={item.email}
+            item={item}
+            busy={busy}
+            open={open}
+            dismiss={() => setArrivals((list) => list.filter((entry) => entry !== item))}
+          />
+        ))}
+    </div>
+  )
+}
+
+function NewMail({
+  item,
+  busy,
+  open,
+  dismiss,
+}: Pick<Props, "busy" | "open"> & { item: Arrival; dismiss: () => void }) {
+  const { t } = useLocale()
+  const { email, newCount } = item
+  const close = useEffectEvent(dismiss)
+  useEffect(() => {
+    const timer = window.setTimeout(() => close(), 10000)
+    return () => window.clearTimeout(timer)
+  }, [item])
+  return (
+    <Surface className="mail-alert">
+      <button
+        className="mail-alert-open"
+        disabled={busy}
+        title={t("查看收件箱", "Open inbox")}
+        onClick={() => {
+          open(email)
+          dismiss()
+        }}
+      >
+        <MailPlus size={19} aria-hidden />
+        <span>
+          <strong>
+            {t(`收到 ${newCount} 封新邮件`, newCount === 1 ? "1 new email" : `${newCount} new emails`)}
+            <ArrowRight size={14} aria-hidden />
+          </strong>
+          <small dir="ltr">{email}</small>
+        </span>
+      </button>
+      <IconButton
+        size="sm"
+        variant="ghost"
+        aria-label={t("关闭新邮件提醒", "Dismiss new mail")}
+        onClick={dismiss}
+      >
+        <X size={15} />
+      </IconButton>
+    </Surface>
+  )
+}

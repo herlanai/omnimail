@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/herlanai/omnimail/internal/googlemail"
 	"github.com/herlanai/omnimail/internal/mailbox"
 	"github.com/zalando/go-keyring"
 )
@@ -276,9 +275,13 @@ func checkNoSecrets(t *testing.T, s *Service, secrets ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	system, err := os.ReadFile(s.systemPath())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, secret := range secrets {
-		if bytes.Contains(state, []byte(secret)) || bytes.Contains(file, []byte(secret)) {
-			t.Fatal("secret exposed in public snapshot or workspace")
+		if bytes.Contains(state, []byte(secret)) || bytes.Contains(file, []byte(secret)) || bytes.Contains(system, []byte(secret)) {
+			t.Fatal("secret exposed in public snapshot, workspace or account database")
 		}
 	}
 }
@@ -305,6 +308,8 @@ func TestLetterCredentialRotationAndHostChanges(t *testing.T) {
 	for _, change := range []func(*mailbox.Account){
 		func(a *mailbox.Account) { a.Host = "other.invalid" },
 		func(a *mailbox.Account) { a.Port++ },
+		func(a *mailbox.Account) { a.Protocol = "pop3" },
+		func(a *mailbox.Account) { a.IncomingStartTLS = true },
 		func(a *mailbox.Account) { a.Username = "other" },
 		func(a *mailbox.Account) { a.SMTPHost = "other.invalid" },
 		func(a *mailbox.Account) { a.SMTPPort++ },
@@ -342,56 +347,5 @@ func TestLetterCredentialRotationAndHostChanges(t *testing.T) {
 	}
 	if _, ok := s.read().account(a.Email); ok || s.read().Prefs.Email == a.Email {
 		t.Fatal("disconnected account still active")
-	}
-}
-
-func TestLetterGoogleConfigurationPrivacy(t *testing.T) {
-	ctx, s := t.Context(), letterDemo(t)
-	client := googlemail.Client{ClientID: "omnimail-test.apps.googleusercontent.com", ClientSecret: "test-client-secret"}
-	if s.ConfigureGoogle(ctx, googlemail.Client{ClientID: client.ClientID}).Error == "" {
-		t.Fatal("accepted missing initial secret")
-	}
-	if r := s.ConfigureGoogle(ctx, client); r.Error != "" {
-		t.Fatal(r.Error)
-	}
-	if r := s.ConfigureGoogle(ctx, googlemail.Client{ClientID: client.ClientID}); r.Error != "" {
-		t.Fatal("could not reuse stored client secret")
-	}
-	token := googlemail.Token{Email: "google@example.invalid", AccessToken: "test-access-token", RefreshToken: "test-refresh-token", Expiry: time.Now().Add(time.Hour)}
-	a := mailbox.Account{Email: token.Email, Host: "imap.example.invalid", SMTPHost: "smtp.example.invalid", OAuthToken: token.AccessToken}
-	if r := s.storeAccount(a, "Google test", accountSecret{Token: &token}); r.Error != "" {
-		t.Fatal(r.Error)
-	}
-	s = openDemo(t, s.dir)
-	d := s.read()
-	stored, err := s.googleClient(d)
-	if err != nil || stored != client || d.Servers[a.Email].OAuthToken != "" {
-		t.Fatal("OAuth configuration restoration failed")
-	}
-	secret, err := s.secret(d, a.Email)
-	if err != nil || secret.Token == nil || secret.Token.AccessToken != token.AccessToken || secret.Token.RefreshToken != token.RefreshToken {
-		t.Fatal("mock token persistence failed")
-	}
-	checkNoSecrets(t, s, client.ClientSecret, token.AccessToken, token.RefreshToken)
-	next := googlemail.Client{ClientID: "omnimail-next.apps.googleusercontent.com", ClientSecret: "test-next-client-secret"}
-	if s.ConfigureGoogle(ctx, next).Error == "" {
-		t.Fatal("allowed OAuth client change with connected account")
-	}
-	if r := s.Disconnect(ctx, RemoveInput{Email: a.Email, Revoke: false}); r.Error != "" {
-		t.Fatal(r.Error)
-	}
-	if r := s.ConfigureGoogle(ctx, next); r.Error != "" {
-		t.Fatal(r.Error)
-	}
-	if _, err := keyring.Get(s.vault(), "google:"+client.ClientID); !errors.Is(err, keyring.ErrNotFound) {
-		t.Fatal("old client secret still available")
-	}
-	checkNoSecrets(t, s, next.ClientSecret)
-	keyring.MockInitWithError(errors.New("sensitive test failure"))
-	if status := s.ConfigureGoogle(ctx, client); status.Error != keyError {
-		t.Fatal("did not sanitize keyring failure")
-	}
-	if s.read().GoogleClientID != next.ClientID {
-		t.Fatal("keyring failure changed active Google client")
 	}
 }

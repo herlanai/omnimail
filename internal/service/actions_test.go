@@ -66,12 +66,13 @@ func TestInboxCategories(t *testing.T) {
 func TestSingleMessageCategoryIsolation(t *testing.T) {
 	ctx, s := t.Context(), openDemo(t, t.TempDir())
 	m := mailbox.Message{ID: "target", Folder: "inbox", From: "newsletter@example.org", Subject: "限时折扣", Body: "first", Unread: true}
-	if err := s.update(func(d *store) {
-		d.Messages[personal] = append(d.Messages[personal], m)
-		d.Messages[work] = append(d.Messages[work], m)
-		m.ID = "other"
-		d.Messages[personal] = append(d.Messages[personal], m)
-	}); err != nil {
+	m.Full = true
+	other := m
+	other.ID = "other"
+	if err := s.changeMail(personal, []mailbox.Message{m, other}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.changeMail(work, []mailbox.Message{m}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	action(t, s, personal, "promotions", "target", "subscriptions")

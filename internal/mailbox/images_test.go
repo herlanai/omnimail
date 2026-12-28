@@ -89,7 +89,7 @@ func TestInlineDraftReopens(t *testing.T) {
 		}
 		var result Message
 		result.parseContent(raw, true)
-		if result.Warning != "" || result.HTML != "" || result.Body != m.Body || result.Markdown != m.Markdown ||
+		if result.Warning != "" || result.HTML != "" || !strings.Contains(result.RichBody, pixelPNG) || result.Body != m.Body || result.Markdown != m.Markdown ||
 			!slices.Equal(result.Attachments, m.Attachments) {
 			t.Fatal("image was lost, raw HTML exposed, or CID duplicated as an attachment")
 		}

@@ -32,10 +32,11 @@ type Request struct {
 }
 
 type Result struct {
-	Reply   string `json:"reply"`
-	Draft   *Draft `json:"draft,omitempty"` // Reuse as Current even when incomplete.
-	Ready   bool   `json:"ready"`           // All fields resolved, ready for saving.
-	English bool   `json:"-"`               // Locale of this turn's reply.
+	Reply      string `json:"reply"`
+	Draft      *Draft `json:"draft,omitempty"` // Reuse as Current even when incomplete.
+	Ready      bool   `json:"ready"`           // All fields resolved, ready for saving.
+	ReviewSend bool   `json:"-"`               // Request editor review, never delivery.
+	English    bool   `json:"-"`               // Locale of this turn's reply.
 }
 
 // Config is server-side only. An empty Config never makes network requests.
@@ -68,8 +69,14 @@ func Compose(ctx context.Context, req Request, cfg Config) (Result, error) {
 	if len(req.Text)+len(d.Subject)+len(d.Body) > 100000 {
 		return Result{}, errors.New(en.choose("内容太长，请精简后再试", "Please shorten your message and try again."))
 	}
-	if isSendOnly(req.Text) || sendOnlyEN.MatchString(strings.Trim(req.Text, trimMarks+".")) {
-		return ask("我只会帮你写草稿。请在邮箱里核对内容后手动发送。", "I can prepare a draft. Please review and send it in your mail app.")
+	if SendOnly(req.Text) {
+		res, err := ask("请先准备一封完整的草稿，或从草稿箱打开要发送的邮件。", "Prepare a complete draft first, or open one from Drafts.")
+		res.ReviewSend = validAddress(d.To) && lookup(req.Accounts, d.From) != "" && d.Subject != "" && d.Body != ""
+		return res, err
+	}
+
+	if cfg == (Config{}) && translateRE.MatchString(req.Text) {
+		return ask("请先在设置中配置 AI 模型。", "Set up an AI model in Settings first.")
 	}
 
 	// Resolve addresses locally. Model output cannot introduce recipients,
@@ -126,7 +133,7 @@ func Compose(ctx context.Context, req Request, cfg Config) (Result, error) {
 	if req.Current != nil && d == *req.Current {
 		return ask("草稿没有改动。可以试试「语气更正式一些」「加一句……」或「主题改成……」。", "The draft is unchanged. Try “Make it more formal”, “Add a sentence…” or “Change the subject to…”.")
 	}
-	return Result{Reply: en.choose("草稿已写好。", "Your draft is ready."), Draft: &d, Ready: true, English: bool(en)}, nil
+	return Result{Reply: en.choose("草稿已写好。", "Your draft is ready."), Draft: &d, Ready: true, ReviewSend: sendLetterRE.MatchString(req.Text), English: bool(en)}, nil
 }
 
 func validAddress(s string) bool {

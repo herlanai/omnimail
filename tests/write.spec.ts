@@ -108,7 +108,10 @@ test("manual draft survives switching, chunked attachment round trip and demo-on
     "aria-current",
     "page",
   )
+  // Navigation is immediate. The attachment uploads and receipt are asynchronous.
+  await expect(page.locator(".send-status")).toContainText("未对外发送")
   expect(log.filter((m) => m === "mail.send")).toHaveLength(1)
+  expect(log).toContain("mail.receipt")
   await expect(row).toHaveCount(1)
   await row.click()
   await expect(letter).toContainText(title + " 修订")

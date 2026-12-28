@@ -31,12 +31,17 @@ import { call, getError, type Chat, type Letter, type Session, type State, type 
 import { chatTitle, Locale, useLanguage, useLocale } from "../locale"
 import { Settings } from "../Settings"
 import { ChatPane } from "../ChatPane"
-import { MailPane, folders, type Folder } from "../MailPane"
+import type { ComposerSnapshot } from "../ComposePane"
+import { draftReply, type ReplyThread } from "../ReplyChat"
+import { MailPane, folders, type Folder, type PendingRead } from "../MailPane"
+import { MailUpdates } from "../MailUpdates"
+import { SendStatus, useOutbox, type Delivery } from "../Outbox"
 import { Notice, Sender } from "../shared"
 import mark from "../../assets/mark.png"
 
 export const Route = createFileRoute("/")({ component: App })
 const ComposePane = lazy(() => import("../ComposePane"))
+type EditorDraft = { initial: Letter; reviewSend: boolean; original?: string; recovery?: Delivery }
 const glazes = [
   ["ivory", "象牙白", "Ivory"],
   ["celadon", "青瓷", "Celadon"],
@@ -79,32 +84,99 @@ function App() {
   const [search, setSearch] = useState<string | null>(null)
   const [remove, setRemove] = useState<Chat | null>(null)
   const [writing, setWriting] = useState(false)
-  const [composing, setComposing] = useState<{ initial: Letter; key: number } | null>(null)
+  const [composing, setComposing] = useState<(EditorDraft & { key: number }) | null>(null)
+  const snapshot = useRef<(() => ComposerSnapshot) | null>(null)
+  const [reply, setReply] = useState<ReplyThread>()
+  const [replyInput, setReplyInput] = useState("")
   const [dirty, setDirty] = useState(false)
-  const [replace, setReplace] = useState<Letter>()
+  const [replace, setReplace] = useState<EditorDraft>()
   const [notice, setNotice] = useState("")
+  const [cacheVersion, setCacheVersion] = useState(0)
+  const [outgoingVersions, setOutgoingVersions] = useState<Record<string, number>>({})
+  const [alertInbox, setAlertInbox] = useState<{ email: string; key: number }>()
+  const unreadRequest = useRef(0)
+  const pendingReads = useRef(new Set<PendingRead>())
   const locale = useLanguage(state?.prefs.language, (language) => void preferences({ language }))
   const { en, t } = locale
   const busy = !!pending || writing
+  const outbox = useOutbox(({ id, from }) => {
+    if (id && chat?.email === from && chat.messageId === id) setChat((c) => (c === chat ? null : c))
+    setOutgoingVersions((v) => ({ ...v, [from]: (v[from] ?? 0) + 1 }))
+    void refreshCounts()
+  })
+  const unfinished = dirty || outbox.items.some((item) => item.phase !== "sent")
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(""), 5500)
     return () => clearTimeout(timer)
   }, [notice])
   useEffect(() => {
-    if (!dirty) return
+    if (!unfinished) return
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault()
       e.returnValue = true
     }
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
-  }, [dirty])
-  const account = state?.accounts?.find((a) => a.email === state.prefs.email) ?? state?.accounts?.[0]
+  }, [unfinished])
+  // An alert opens that mailbox without changing the sender of an unfinished
+  // conversation or a draft kept in the editor.
+  const browsing = section !== "chat" && section !== "compose"
+  const selected = browsing && alertInbox ? alertInbox.email : state?.prefs.email
+  const account = state?.accounts?.find((a) => a.email === selected) ?? state?.accounts?.[0]
+  useEffect(() => {
+    if (alertInbox && (!browsing || account?.email !== alertInbox.email)) setAlertInbox(undefined)
+  }, [browsing, account?.email, alertInbox])
+
+  function mailChanged(emails?: ReadonlySet<string>) {
+    if (account && (!emails || emails.has(account.email))) setCacheVersion((v) => v + 1)
+    void refreshCounts()
+  }
+  function openedInboxMessage(email: string) {
+    unreadRequest.current++
+    setState((current) => {
+      if (!current?.accounts) return current
+      const accounts = current.accounts.map((a) =>
+        a.email === email ? { ...a, unread: Math.max(0, a.unread - 1) } : a,
+      )
+      return { ...current, accounts }
+    })
+  }
+  async function refreshCounts() {
+    const request = ++unreadRequest.current
+    try {
+      const next = await call("app.state", {})
+      if (request !== unreadRequest.current) return
+      const counts = new Map(next.accounts?.map((a) => [a.email, a]))
+      // A list sync or another message can finish while this IMAP flag is
+      // still pending. Keep the badge consistent with the visible rows.
+      for (const task of pendingReads.current) {
+        const a = counts.get(task.email)
+        if (a && task.folder === "inbox") a.unread = Math.max(0, a.unread - 1)
+      }
+      setState((current) => {
+        if (!current?.accounts) return current
+        const accounts = current.accounts.map((a) => {
+          const updated = counts.get(a.email)
+          return updated ? { ...a, unread: updated.unread, drafts: updated.drafts } : a
+        })
+        return { ...current, accounts }
+      })
+    } catch {
+      // A transient background failure must not interrupt the current activity.
+    }
+  }
 
   async function refresh() {
+    unreadRequest.current++
     try {
-      setState(await call("app.state", {}))
+      const next = await call("app.state", {})
+      const live = next.accounts?.filter((a) => !a.local)
+      if (live?.length) next.accounts = live
+      const available = (email: string) => next.accounts?.some((a) => a.email === email)
+      setChat((current) => (current && !available(current.email) ? null : current))
+      setReply((current) => (current && !available(current.from) ? undefined : current))
+      setState(next)
     } catch (e) {
       setError(getError(e))
     }
@@ -143,25 +215,146 @@ function App() {
     window.addEventListener("keydown", key)
     return () => window.removeEventListener("keydown", key)
   })
-  function startLetter(initial?: Letter, force = false) {
+  function startLetter(initial?: Letter, reviewSend = false, recovery?: Delivery) {
     if (busy || !account) return
-    if (initial && dirty && !force) {
-      setReplace(initial)
-      return
-    }
-    if (initial || !composing) {
-      setComposing({
-        initial: initial ?? { from: account.email, to: "", subject: "", body: "" },
-        key: Date.now(),
-      })
-      setDirty(false)
+    if (initial) {
+      const existing =
+        initial.id &&
+        outbox.items.find(({ letter }) => letter.id === initial.id && letter.from === initial.from)
+      if (existing && !recovery) {
+        if (existing.phase === "sending" || existing.phase === "sent") {
+          setError(
+            t("这封邮件已提交，请勿重复发送。", "This message was already submitted. Don’t send it again."),
+          )
+          return
+        }
+        recovery = existing
+      }
+      const next = { initial: recovery?.letter ?? initial, reviewSend, recovery }
+      if (dirty) setReplace(next)
+      else openEditor(next)
+    } else if (composing) openEditor()
+    else openEditor({ initial: { from: account.email, to: "", subject: "", body: "" }, reviewSend: false })
+  }
+  function openEditor(next?: EditorDraft) {
+    if (next) {
+      const { from, to, subject } = next.initial
+      setReply(
+        next.original
+          ? { from, to, subject, original: next.original, body: "", turns: [], saved: false }
+          : undefined,
+      )
+      setReplyInput("")
+      setComposing({ ...next, key: Date.now() })
+      setDirty(!!next.recovery)
+      if (next.recovery) outbox.dismiss(next.recovery.key)
     }
     setError("")
     setDrawer(false)
+    setSection(next?.original ? "chat" : "compose")
+  }
+  function replyInChat(prompt: string, initial?: Letter, original?: string) {
+    if (!initial || !original) return reset(prompt)
+    if (dirty) setReplace({ initial, reviewSend: false, original })
+    else openEditor({ initial, reviewSend: false, original })
+  }
+  function showChat() {
+    if (section === "compose") {
+      const current = snapshot.current?.()
+      const context = current?.reply
+      if (current && context && state?.accounts?.some((a) => a.email === current.letter.from)) {
+        const { from, to, subject } = current.letter
+        const previous =
+          reply?.original === context.original && reply.from === from && reply.to === to ? reply : undefined
+        if (!previous) setReplyInput("")
+        setReply({
+          from,
+          to,
+          subject,
+          original: context.original,
+          body: context.text.replace(/!\[[^\]]*\]\(data:image\/[^)]+\)/gi, t("[图片]", "[Image]")).trim(),
+          turns: previous?.turns ?? [],
+          saved: !!current.letter.id && !dirty,
+          warning: previous?.warning,
+          declined: !dirty && previous?.declined,
+        })
+      } else setReply(undefined)
+    }
+    setSection("chat")
+    setError("")
+  }
+  function returnToReply(reviewSend = false) {
+    if (busy || !composing) return
+    setComposing({ ...composing, reviewSend })
+    setError("")
     setSection("compose")
+  }
+  async function submitReply(request: string) {
+    if (busy || !reply) return
+    if (reply.body) {
+      if (
+        /^(?:(?:好[的啊]?|可以|要|是的?|确认|请|直接|帮我)?[，, ]*(?:发送(?:这封邮件|回复)?|发吧|发出去|发出|发给他|发给她)|好的?|可以|要|是的?|确认|yes(?:,? please)?|(?:please )?send(?: it| this reply)?)[！!。. ]*$/i.test(
+          request,
+        )
+      ) {
+        setReplyInput("")
+        returnToReply(true)
+        return
+      }
+      if (
+        /^(?:暂不发送|先不发|不要发送|不发|不用|不要|否|no|not now|keep (?:the )?draft)[！!。. ]*$/i.test(
+          request,
+        )
+      ) {
+        setReplyInput("")
+        setReply({ ...reply, declined: true })
+        return
+      }
+    }
+    const current = snapshot.current?.()
+    if (
+      !current?.reply ||
+      current.letter.from !== reply.from ||
+      current.letter.to !== reply.to ||
+      current.reply.original !== reply.original
+    ) {
+      setError(t("回复内容已变更，请返回编辑器确认。", "The reply changed. Check it in the editor."))
+      return
+    }
+    if (!state?.model.name) {
+      setSettings("model")
+      return
+    }
+    setPending(request)
+    setError("")
+    setReplyInput("")
+    try {
+      const { letter, body, warning } = await draftReply(current, request, en)
+      setReply({
+        ...reply,
+        body,
+        warning,
+        saved: true,
+        declined: false,
+        turns: [...reply.turns, request],
+      })
+      setComposing({ initial: letter, key: Date.now(), reviewSend: false })
+      setDirty(false)
+      await refresh()
+    } catch (e) {
+      setError(getError(e))
+      setReplyInput(request)
+    } finally {
+      setPending("")
+    }
+  }
+  function reviewDraft(c: Chat, requested = false) {
+    if (c.saved && c.draft) startLetter({ ...c.draft, id: c.messageId }, requested)
   }
   function reset(value = "") {
     if (busy) return
+    setReply(undefined)
+    setReplyInput("")
     setSection("chat")
     setChat(null)
     setText(value)
@@ -184,7 +377,8 @@ function App() {
   }
   function select(email: string) {
     if (busy || account?.email === email) return
-    if (section === "chat" && chat?.saved) reset()
+    setAlertInbox(undefined)
+    if (section === "chat" && (chat?.saved || reply)) reset()
     setDrawer(false)
     void preferences({ email })
   }
@@ -201,6 +395,7 @@ function App() {
     try {
       const { chat } = await call("chat.open", { id: c.id })
       if (chat) {
+        setReply(undefined)
         setSection("chat")
         setText("")
         setChat(chat)
@@ -218,7 +413,10 @@ function App() {
     setText("")
     try {
       const result = await call("mail.chat", { email: account.email, text: value, id: chat?.id })
-      if (result.chat) saved(result.chat)
+      if (result.chat) {
+        saved(result.chat)
+        if (result.reviewSend) reviewDraft(result.chat, true)
+      }
     } catch (e) {
       setError(getError(e))
       setText(value)
@@ -231,6 +429,15 @@ function App() {
     setDrawer(false)
     setSection(key)
     setError("")
+  }
+  function closeEditor(destination: "sent" | "drafts" | "chat", message = "") {
+    setDirty(false)
+    setComposing(null)
+    setReply(undefined)
+    setReplyInput("")
+    setSection(destination)
+    setError("")
+    setNotice(message)
   }
 
   if (!state || !account)
@@ -302,13 +509,7 @@ function App() {
               <nav aria-label={t("邮箱文件夹", "Mail folders")}>
                 <div className="side-label">{t("邮箱", "Mail")}</div>
                 {folders.map(({ key, label, english, icon: Icon }) => {
-                  const count = account.local
-                    ? key === "drafts"
-                      ? account.drafts
-                      : key === "inbox"
-                        ? account.unread
-                        : 0
-                    : 0
+                  const count = key === "drafts" ? account.drafts : key === "inbox" ? account.unread : 0
                   return (
                     <button
                       className="nav-row"
@@ -420,10 +621,7 @@ function App() {
                 onValueChange={(value) => {
                   if (busy) return
                   if (value === "compose") startLetter()
-                  else {
-                    setSection("chat")
-                    setError("")
-                  }
+                  else showChat()
                 }}
               />
               {current && <strong className="folder-title">{t(current.label, current.english)}</strong>}
@@ -478,6 +676,19 @@ function App() {
                 </IconButton>
               </div>
             )}
+            {!!outbox.items.length && (
+              <div className="send-tray">
+                {outbox.items.map((item) => (
+                  <SendStatus
+                    key={item.key}
+                    item={item}
+                    busy={busy}
+                    edit={() => startLetter(item.letter, false, item)}
+                    dismiss={() => outbox.dismiss(item.key)}
+                  />
+                ))}
+              </div>
+            )}
             {composing && (
               <Suspense
                 fallback={
@@ -490,18 +701,21 @@ function App() {
               >
                 <ComposePane
                   key={composing.key}
+                  snapshot={snapshot}
                   initial={composing.initial}
+                  restored={composing.recovery?.content}
+                  reviewSend={composing.reviewSend}
                   active={section === "compose"}
                   session={session}
                   dirty={dirty}
                   onDirty={setDirty}
                   onBusy={setWriting}
-                  onClose={(destination, message) => {
-                    setDirty(false)
-                    setComposing(null)
-                    setSection(destination)
-                    setError("")
-                    setNotice(message)
+                  onClose={closeEditor}
+                  onSend={(submission) => {
+                    outbox.send(submission)
+                    closeEditor("sent")
+                    if (submission.letter.from !== state.prefs.email)
+                      void preferences({ email: submission.letter.from })
                   }}
                   onSaved={(id, from) => {
                     if (id && chat?.email === from && chat.messageId === id) setChat(null)
@@ -511,23 +725,62 @@ function App() {
             )}
             {section === "chat" ? (
               <ChatPane
-                {...{ session, chat, text, setText, pending, submit, saved }}
+                {...{ session, pending, saved }}
+                chat={reply ? null : chat}
+                text={reply ? replyInput : text}
+                setText={reply ? setReplyInput : setText}
+                submit={reply ? submitReply : submit}
+                reply={
+                  reply
+                    ? {
+                        thread: reply,
+                        edit: () => returnToReply(),
+                        review: () => returnToReply(true),
+                        decline: () => setReply({ ...reply, declined: true }),
+                      }
+                    : undefined
+                }
                 drafts={() => openFolder("drafts")}
-                compose={(c) => {
-                  if (c.draft) startLetter({ ...c.draft, id: c.messageId })
-                }}
+                compose={reviewDraft}
               />
             ) : section === "compose" ? null : (
               <MailPane
-                key={section + account.email}
+                key={section + account.email + (account.server?.protocol ?? "") + (alertInbox?.key ?? "")}
                 session={session}
                 folder={section}
-                reply={reset}
+                refreshCounts={refreshCounts}
+                pendingReads={pendingReads}
+                openedInboxMessage={openedInboxMessage}
+                cacheVersion={
+                  section === "sent" || section === "drafts"
+                    ? (outgoingVersions[account.email] ?? 0)
+                    : cacheVersion
+                }
+                saveListWidth={(listWidth) => void preferences({ listWidth })}
+                cachedOnly={section === "inbox" && alertInbox?.email === account.email}
+                reply={replyInChat}
                 compose={startLetter}
               />
             )}
           </main>
-          {settings && <Settings session={session} page={settings} close={() => setSettings(null)} />}
+          <MailUpdates
+            accounts={state.accounts}
+            busy={busy}
+            changed={mailChanged}
+            open={(email) => {
+              setAlertInbox({ email, key: Date.now() })
+              openFolder("inbox")
+            }}
+          />
+          {settings && (
+            <Settings
+              session={session}
+              page={settings}
+              notify={setNotice}
+              notifications={(enabled) => void preferences({ muteNotifications: !enabled })}
+              close={() => setSettings(null)}
+            />
+          )}
           {replace && (
             <Dialog
               open
@@ -546,7 +799,7 @@ function App() {
                 <Button
                   variant="danger"
                   onClick={() => {
-                    startLetter(replace, true)
+                    openEditor(replace)
                     setReplace(undefined)
                   }}
                 >

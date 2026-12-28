@@ -1,0 +1,183 @@
+package mailcache
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/herlanai/omnimail/internal/mailbox"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// Keep the index independent of MIME content. Full is not part of Message's
+// JSON representation and distinguishes a complete empty body from a preview.
+type message struct {
+	ID       string `gorm:"primaryKey"`
+	Date     string `gorm:"not null;index:messages_date,sort:desc"`
+	Summary  string `gorm:"not null"`
+	Full     bool   `gorm:"not null"`
+	Body     string
+	HTML     string
+	Markdown string
+	RichBody string
+}
+
+type attachment struct {
+	MessageID string `gorm:"primaryKey"`
+	Part      int    `gorm:"primaryKey;autoIncrement:false"`
+	Name      string `gorm:"not null"`
+	Data      []byte `gorm:"type:blob"`
+}
+
+func (row message) decode(prefix string) (mailbox.Message, error) {
+	var m mailbox.Message
+	if err := json.Unmarshal([]byte(row.Summary), &m); err != nil || m.ID == "" || prefix+m.ID != row.ID {
+		return mailbox.Message{}, errors.New("邮件摘要无效")
+	}
+	m.Body, m.HTML, m.Markdown, m.RichBody = row.Body, row.HTML, row.Markdown, row.RichBody
+	m.Full, m.Attachments = row.Full, nil
+	return m, nil
+}
+
+// List deliberately excludes the body columns and never reads the BLOB table.
+func (db *DB) List() ([]mailbox.Message, error) {
+	var rows []message
+	q := db.sql.Where("(substr(id, 1, 5) = 'pop3:') = ?", db.prefix != "")
+	if err := q.Select("id", "summary", "full").Order("date DESC, id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	messages := make([]mailbox.Message, 0, len(rows))
+	for _, row := range rows {
+		m, err := row.decode(db.prefix)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, m)
+	}
+	return messages, nil
+}
+
+func (db *DB) Get(id string) (mailbox.Message, error) {
+	var row message
+	if err := db.sql.Take(&row, "id = ?", db.prefix+id).Error; err != nil {
+		return mailbox.Message{}, err
+	}
+	m, err := row.decode(db.prefix)
+	if err != nil || !m.Full {
+		return m, err
+	}
+	var files []attachment
+	if err := db.sql.Where("message_id = ?", db.prefix+id).Order("part").Find(&files).Error; err != nil {
+		return mailbox.Message{}, err
+	}
+	for _, file := range files {
+		m.Attachments = append(m.Attachments, mailbox.Attachment{Name: file.Name, Data: base64.StdEncoding.EncodeToString(file.Data)})
+	}
+	return m, nil
+}
+
+// Apply deletes first, then upserts in input order. A bad attachment rolls
+// back all changes, including deletions and earlier rows in the same batch.
+func (db *DB) Apply(put []mailbox.Message, remove []string) error {
+	return db.ApplyWith(put, remove, nil)
+}
+
+// ApplyWith calls beforeCommit once after every SQL change succeeds. Returning
+// an error there rolls back the SQL changes. The callback must not reenter db.
+func (db *DB) ApplyWith(put []mailbox.Message, remove []string, beforeCommit func() error) error {
+	return db.commit(put, remove, beforeCommit, "", nil)
+}
+
+// ApplyInbox updates the delivery checkpoint and the message rows together.
+// No notification can be published until this transaction commits.
+func (db *DB) ApplyInbox(put []mailbox.Message, remove []string, source string, advance func(string) (string, error)) error {
+	return db.commit(put, remove, nil, "inbox:"+db.prefix+source, advance)
+}
+
+func (db *DB) commit(put []mailbox.Message, remove []string, beforeCommit func() error, key string, advance func(string) (string, error)) error {
+	if len(put) == 0 && len(remove) == 0 && beforeCommit == nil && advance == nil {
+		return nil
+	}
+	return db.sql.Transaction(func(tx *gorm.DB) error {
+		if advance != nil {
+			var previous setting
+			if err := tx.Where("key = ?", key).Find(&previous).Error; err != nil {
+				return err
+			}
+			next, err := advance(previous.Value)
+			if err != nil {
+				return err
+			}
+			if next != previous.Value {
+				if err := tx.Save(&setting{Key: key, Value: next}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if db.prefix != "" && len(remove) > 0 {
+			remove = slices.Clone(remove)
+			for i := range remove {
+				remove[i] = db.prefix + remove[i]
+			}
+		}
+		for ids := range slices.Chunk(remove, 500) {
+			if err := tx.Where("message_id IN ?", ids).Delete(&attachment{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("id IN ?", ids).Delete(&message{}).Error; err != nil {
+				return err
+			}
+		}
+		for _, m := range put {
+			if err := save(tx, db.prefix, m); err != nil {
+				return err
+			}
+		}
+		if beforeCommit != nil {
+			return beforeCommit()
+		}
+		return nil
+	})
+}
+
+func save(tx *gorm.DB, prefix string, m mailbox.Message) error {
+	if m.ID == "" {
+		return errors.New("邮件缺少标识")
+	}
+	// Fixed-width UTC keys sort across time zones and retain nanoseconds.
+	row := message{ID: prefix + m.ID, Date: m.Date.UTC().Format("2006-01-02T15:04:05.000000000"), Full: m.Full}
+	columns := []string{"date", "summary"}
+	if m.Full {
+		row.Body, row.HTML, row.Markdown, row.RichBody = m.Body, m.HTML, m.Markdown, m.RichBody
+		columns = append(columns, "full", "body", "html", "markdown", "rich_body")
+	}
+	files := m.Attachments
+	m.Body, m.HTML, m.Markdown, m.RichBody, m.Attachments = "", "", "", "", nil
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	row.Summary = string(raw)
+	upsert := clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns(columns)}
+	if err := tx.Clauses(upsert).Create(&row).Error; err != nil {
+		return err
+	}
+	if !m.Full {
+		return nil
+	}
+	if err := tx.Where("message_id = ?", row.ID).Delete(&attachment{}).Error; err != nil {
+		return err
+	}
+	for i, file := range files {
+		data, err := base64.StdEncoding.DecodeString(file.Data)
+		if err != nil {
+			return errors.New("附件数据无效")
+		}
+		if err := tx.Create(&attachment{MessageID: row.ID, Part: i, Name: file.Name, Data: data}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -47,17 +47,42 @@ func lookupUID(id string) (imap.UID, error) {
 
 // List returns the newest messages first. Previews never set the Seen flag.
 func List(ctx context.Context, a Account, key string, limit int) ([]Message, error) {
+	items, _, err := list(ctx, a, key, limit, nil)
+	return items, err
+}
+
+// ListCached reuses previews by scoped message ID and returns complete details
+// for small messages fetched on this pass. The caller strips them from summaries.
+func ListCached(ctx context.Context, a Account, key string, limit int, known map[string]Message) ([]Message, error) {
+	items, _, err := ListWithCursor(ctx, a, key, limit, known)
+	return items, err
+}
+
+// ListWithCursor returns the INBOX checkpoint from the same EXAMINE as
+// the cached list, including when INBOX is empty.
+func ListWithCursor(ctx context.Context, a Account, key string, limit int, known map[string]Message) ([]Message, InboxCursor, error) {
+	if known == nil {
+		known = map[string]Message{} // nil is reserved for the summary-only List.
+	}
+	return list(ctx, a, key, limit, known)
+}
+
+func list(ctx context.Context, a Account, key string, limit int, known map[string]Message) ([]Message, InboxCursor, error) {
 	s, err := connect(ctx, a)
 	if err != nil {
-		return nil, err
+		return nil, InboxCursor{}, err
 	}
 	defer s.close()
 	f, err := s.open(key, true)
 	if err != nil {
-		return nil, err
+		return nil, InboxCursor{}, err
+	}
+	var cursor InboxCursor
+	if key == "inbox" {
+		cursor = inboxCursor(f)
 	}
 	if f.NumMessages == 0 {
-		return []Message{}, nil
+		return []Message{}, cursor, nil
 	}
 	if limit <= 0 {
 		limit = 30
@@ -71,15 +96,25 @@ func List(ctx context.Context, a Account, key string, limit int) ([]Message, err
 			NotFlag: []imap.Flag{imap.FlagDeleted},
 		}, nil).Wait()
 		if err != nil {
-			return nil, errFolder
+			return nil, InboxCursor{}, errFolder
 		}
 		ids := result.AllUIDs()
 		if len(ids) == 0 {
-			return []Message{}, nil
+			return []Message{}, cursor, nil
 		}
 		set = imap.UIDSetNum(ids[max(0, len(ids)-limit):]...)
 	}
-	return s.fetch(f, set, false)
+	items, err := s.fetch(f, set, false, known)
+	if err != nil {
+		return nil, InboxCursor{}, err
+	}
+	if key == "inbox" {
+		for _, m := range items {
+			uid, _ := InboxUID(m.ID)
+			cursor.UID = max(cursor.UID, uid)
+		}
+	}
+	return items, cursor, nil
 }
 
 // Read requests a bounded message body without downloading remote HTML assets.
@@ -97,7 +132,7 @@ func Read(ctx context.Context, a Account, key, id string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	items, err := s.fetch(f, imap.UIDSetNum(uid), true)
+	items, err := s.fetch(f, imap.UIDSetNum(uid), true, nil)
 	if err != nil {
 		return Message{}, err
 	}
@@ -107,18 +142,31 @@ func Read(ctx context.Context, a Account, key, id string) (Message, error) {
 	return items[0], nil
 }
 
-func (s *session) fetch(f folder, set imap.NumSet, full bool) ([]Message, error) {
+func (s *session) fetch(f folder, set imap.NumSet, full bool, known map[string]Message) ([]Message, error) {
 	size := int64(previewBytes)
 	if full {
 		size = readBytes
 	}
 	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: size}}
-	rows, err := s.Fetch(set, &imap.FetchOptions{
+	options := &imap.FetchOptions{
 		UID: true, Flags: true, Envelope: true, InternalDate: true, RFC822Size: true,
-		BodySection: []*imap.FetchItemBodySection{section},
-	}).Collect()
+	}
+	// With a cold cache, retrieve envelopes and previews in a single trip.
+	// Never reuse a cached ID if the server omitted UIDVALIDITY.
+	if f.UIDValidity == 0 && len(known) > 0 {
+		known = map[string]Message{}
+	}
+	if len(known) == 0 {
+		options.BodySection = []*imap.FetchItemBodySection{section}
+	}
+	rows, err := s.Fetch(set, options).Collect()
 	if err != nil {
 		return nil, errors.New("读取邮件失败，请刷新后重试")
+	}
+	if len(known) != 0 {
+		if err := s.fetchMissing(f, rows, section, known); err != nil {
+			return nil, err
+		}
 	}
 	slices.SortFunc(rows, func(a, b *imapclient.FetchMessageBuffer) int {
 		return cmp.Compare(b.SeqNum, a.SeqNum)
@@ -126,7 +174,8 @@ func (s *session) fetch(f folder, set imap.NumSet, full bool) ([]Message, error)
 	out := make([]Message, 0, len(rows))
 	for _, row := range rows {
 		e := row.Envelope
-		if row.UID == 0 || e == nil || slices.Contains(row.Flags, imap.FlagDeleted) {
+		if row.UID == 0 || e == nil || slices.Contains(row.Flags, imap.FlagDeleted) ||
+			(f.key == "starred" && f.name == "INBOX" && !slices.Contains(row.Flags, imap.FlagFlagged)) {
 			continue
 		}
 		m := Message{
@@ -141,9 +190,19 @@ func (s *session) fetch(f folder, set imap.NumSet, full bool) ([]Message, error)
 			m.From, m.FromName = e.From[0].Addr(), e.From[0].Name
 		}
 		m.To, m.Cc, m.Bcc = addresses(e.To), addresses(e.Cc), addresses(e.Bcc)
+		if cached, ok := known[m.ID]; ok {
+			m.Preview = cached.Preview
+			out = append(out, m)
+			continue
+		}
 		raw := row.FindBodySection(section)
-		if full {
+		if raw == nil {
+			continue // Expunged between the envelope fetch and UID FETCH.
+		}
+		complete := row.RFC822Size > 0 && row.RFC822Size == int64(len(raw))
+		if full || known != nil && complete {
 			m.parseContent(raw, true)
+			m.Full = complete && m.Warning == "" && f.UIDValidity != 0
 			if f.key != "drafts" || !isOwnDraft(e.MessageID) {
 				m.Markdown = ""
 			}
@@ -157,6 +216,38 @@ func (s *session) fetch(f folder, set imap.NumSet, full bool) ([]Message, error)
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// Fetch only cache misses, in a single UID-based request. Sequence numbers
+// may shift between requests, so never join responses by position or order.
+func (s *session) fetchMissing(f folder, rows []*imapclient.FetchMessageBuffer, section *imap.FetchItemBodySection, known map[string]Message) error {
+	missing := make(map[imap.UID]*imapclient.FetchMessageBuffer)
+	var ids imap.UIDSet
+	for _, row := range rows {
+		if row.UID == 0 || row.Envelope == nil || slices.Contains(row.Flags, imap.FlagDeleted) {
+			continue
+		}
+		if _, ok := known[s.id(f, row.UID, row.Envelope.MessageID)]; ok {
+			continue
+		}
+		missing[row.UID] = row
+		ids.AddNum(row.UID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	bodies, err := s.Fetch(ids, &imap.FetchOptions{
+		UID: true, Flags: true, BodySection: []*imap.FetchItemBodySection{section},
+	}).Collect()
+	if err != nil {
+		return errors.New("读取邮件失败，请刷新后重试")
+	}
+	for _, body := range bodies {
+		if row := missing[body.UID]; row != nil {
+			row.BodySection, row.Flags = body.BodySection, body.Flags
+		}
+	}
+	return nil
 }
 
 func addresses(list []imap.Address) string {
@@ -194,7 +285,12 @@ func (m *Message) parseContent(raw []byte, full bool) {
 		return
 	}
 	defer reader.Close()
-	fallback := ""
+	m.readMIME(reader, full)
+}
+
+func (m *Message) readMIME(reader *mail.Reader, full bool) {
+	var rich string
+	var images relatedImages
 	left := int64(attachmentBytes)
 	budget := int64(readBytes)
 	for {
@@ -205,11 +301,13 @@ func (m *Message) parseContent(raw []byte, full bool) {
 			}
 			break
 		}
+		cid := strings.Trim(p.Header.Get("Content-ID"), "<> \t")
+		location := strings.TrimSpace(p.Header.Get("Content-Location"))
 		if h, ok := p.Header.(*mail.AttachmentHeader); ok && full {
-			// Some providers drop Content-Disposition from related images.
-			// The original Markdown already contains the editable image.
-			cid := strings.Trim(h.Get("Content-ID"), "<> \t")
+			// Some providers drop Content-Disposition from our related images.
+			// Keep their data for reading but avoid a duplicate editor attachment.
 			if strings.HasPrefix(cid, imageCIDPrefix) && strings.HasSuffix(cid, "@omnimail.local") {
+				images.readPart(cid, location, p.Body)
 				continue
 			}
 			name, _ := h.Filename()
@@ -223,6 +321,7 @@ func (m *Message) parseContent(raw []byte, full bool) {
 				continue
 			}
 			left -= int64(len(data))
+			images.add(cid, location, data)
 			m.Attachments = append(m.Attachments, Attachment{Name: name, Data: base64.StdEncoding.EncodeToString(data)})
 			continue
 		}
@@ -232,6 +331,9 @@ func (m *Message) parseContent(raw []byte, full bool) {
 		}
 		kind, _, _ := h.ContentType()
 		if kind != "text/plain" && kind != "text/html" && kind != "text/markdown" {
+			if full && (cid != "" || location != "") {
+				images.readPart(cid, location, p.Body)
+			}
 			continue
 		}
 		// Truncated preview sections can end mid-character or mid-MIME part.
@@ -261,16 +363,22 @@ func (m *Message) parseContent(raw []byte, full bool) {
 				m.Markdown = txt
 			}
 		case "text/html":
-			if fallback == "" && m.Body == "" {
-				fallback = htmlText(txt)
+			if rich == "" {
+				rich = txt
 			}
 		}
+	}
+	if full {
+		m.RichBody = cleanRichBody(rich, images)
 	}
 	if m.Body == "" && !strings.Contains(m.Markdown, "data:image/") {
 		m.Body = m.Markdown
 	}
-	if m.Body == "" {
-		m.Body = fallback
+	if m.Body == "" && rich != "" {
+		if m.RichBody != "" {
+			rich = m.RichBody // Use the same visible content for both views.
+		}
+		m.Body = htmlText(rich)
 	}
 }
 
@@ -285,7 +393,7 @@ func htmlText(source string) string {
 		case html.ErrorToken:
 			return strings.TrimSpace(b.String())
 		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
-			tag, _ := z.TagName()
+			tag, more := z.TagName()
 			name := string(tag)
 			if skip != "" {
 				if name == skip && token == html.EndTagToken {
@@ -294,11 +402,24 @@ func htmlText(source string) string {
 				continue
 			}
 			switch name {
-			case "style", "script", "head", "title":
+			case "style", "script", "head", "title", "form", "iframe", "template", "object", "svg", "math":
 				if token == html.StartTagToken {
 					skip = name
 				}
-			case "br", "p", "div", "li", "tr", "blockquote", "h1", "h2", "h3":
+			case "img":
+				for more {
+					key, value, next := z.TagAttr()
+					if string(key) == "alt" {
+						b.Write(value)
+						break
+					}
+					more = next
+				}
+			case "td", "th":
+				if token == html.EndTagToken {
+					b.WriteByte('\t')
+				}
+			case "br", "p", "div", "li", "tr", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6":
 				b.WriteByte('\n')
 			}
 		case html.TextToken:

@@ -24,6 +24,7 @@ import { call, getError, type Chat, type Draft, type Session } from "./api"
 import { CopyButton, DraftEditor, Sender } from "./shared"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
+import { ReplyCard, type ReplyThread } from "./ReplyChat"
 
 const suggestions = [
   {
@@ -144,31 +145,33 @@ function Recipient({
             </IconButton>
           </form>
           {error && <p role="alert">{error}</p>}
-          {session.state.contacts?.filter((p) => !p.example || session.account.local).map((p) => (
-            <div className="contact-row" key={p.email}>
-              <button
-                type="button"
-                className="menu-option"
-                onClick={() => {
-                  insert(p.email)
-                  close()
-                }}
-              >
-                <span>{p.name}</span>
-                <small>{p.email}</small>
-              </button>
-              {!p.example && (
-                <IconButton
-                  aria-label={t("移除联系人 ", "Remove contact ") + p.name}
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => update(p.name, p.email, true)}
+          {session.state.contacts
+            ?.filter((p) => !p.example || session.account.local)
+            .map((p) => (
+              <div className="contact-row" key={p.email}>
+                <button
+                  type="button"
+                  className="menu-option"
+                  onClick={() => {
+                    insert(p.email)
+                    close()
+                  }}
                 >
-                  <X size={14} />
-                </IconButton>
-              )}
-            </div>
-          ))}
+                  <span>{p.name}</span>
+                  <small>{p.email}</small>
+                </button>
+                {!p.example && (
+                  <IconButton
+                    aria-label={t("移除联系人 ", "Remove contact ") + p.name}
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => update(p.name, p.email, true)}
+                  >
+                    <X size={14} />
+                  </IconButton>
+                )}
+              </div>
+            ))}
         </>
       )}
     </Popover>
@@ -247,6 +250,7 @@ function Letter({
 }
 
 export type ChatPaneProps = {
+  reply?: { thread: ReplyThread; edit: () => void; review: () => void; decline: () => void }
   session: Session
   chat: Chat | null
   text: string
@@ -258,6 +262,7 @@ export type ChatPaneProps = {
   compose: (chat: Chat) => void
 }
 export function ChatPane({
+  reply,
   session,
   chat,
   text,
@@ -272,8 +277,13 @@ export function ChatPane({
   const area = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLDivElement>(null)
   const wasPending = useRef(false)
-  const welcome = !chat && !pending
+  const welcome = !reply && !chat && !pending
   const local = session.account.local
+  const draftText = chat?.draft?.body.slice(0, 600) ?? ""
+  const translate =
+    (draftText.match(/\p{Script=Han}/gu)?.length ?? 0) > draftText.length / 4
+      ? t("翻译成英文", "Translate to English")
+      : t("翻译成中文", "Translate to Chinese")
   const recipientHint = t("收件人邮箱", "[recipient email]")
   const preset = suggestions.some((item) => text === item.text || text === item.textEn)
   // Remove the example target if the user switches to a real mailbox after
@@ -308,7 +318,7 @@ export function ChatPane({
     if (letter && letter.clientHeight > box.clientHeight - 24) {
       box.scrollTop += letter.getBoundingClientRect().top - box.getBoundingClientRect().top - 15
     } else box.scrollTop = box.scrollHeight
-  }, [chat, pending])
+  }, [chat, reply?.thread, pending])
   useLayoutEffect(() => {
     const el = area.current
     if (!el) return
@@ -361,6 +371,13 @@ export function ChatPane({
       ) : (
         <div ref={history} className="conversation">
           <div className="conversation-inner" aria-live="polite">
+            {reply && (
+              <ReplyCard
+                {...reply}
+                pending={active}
+                configure={session.state.model.name ? undefined : () => session.settings("model")}
+              />
+            )}
             {chat?.turns?.map((turn, i) => (
               <div className="turn" key={i}>
                 <div className="user-bubble">{turn.user}</div>
@@ -390,12 +407,18 @@ export function ChatPane({
         {!welcome && chat?.saved && !active && (
           <div className="revision">
             <WandSparkles size={15} />
+            {session.state.model.name && draftText && (
+              <button onClick={() => send(translate)}>{translate}</button>
+            )}
             {[
-              {label:t("语气更正式一些", "Make it more formal")},
-              {label:t("再简短一点", "Make it shorter")},
-              {label:t("加一句期待你的回复", "Ask for a reply"), instruction:en?"Add a sentence saying I look forward to your reply.":undefined},
-            ].map(({label,instruction}) => (
-              <button key={label} onClick={() => send(instruction??label)}>
+              { label: t("语气更正式一些", "Make it more formal") },
+              { label: t("再简短一点", "Make it shorter") },
+              {
+                label: t("加一句期待你的回复", "Ask for a reply"),
+                instruction: en ? "Add a sentence saying I look forward to your reply." : undefined,
+              },
+            ].map(({ label, instruction }) => (
+              <button key={label} onClick={() => send(instruction ?? label)}>
                 {label}
               </button>
             ))}
@@ -410,17 +433,27 @@ export function ChatPane({
               maxLength={14000}
               aria-label={t("写信要求", "Writing instructions")}
               placeholder={
-                welcome
-                  ? local
-                    ? t(
-                        "例如，给陈思远写封邮件，约他周五下午讨论新方案…",
-                        "Try “Write to siyuan@example.com to discuss the new design on Friday”",
-                      )
-                    : t(
-                        "告诉我收件人邮箱、主题和想说的内容…",
-                        "Enter a recipient’s email address, a subject and a few details…",
-                      )
-                  : t("继续补充信息，或告诉我想怎么修改…", "Add details or tell me what to change…")
+                reply
+                  ? t(
+                      "说说你想怎么回复，或告诉我需要修改的地方…",
+                      "Tell me what to say or change in your reply…",
+                    )
+                  : welcome
+                    ? local
+                      ? t(
+                          "例如，给陈思远写封邮件，约他周五下午讨论新方案…",
+                          "Try “Write to siyuan@example.com to discuss the new design on Friday”",
+                        )
+                      : t(
+                          "告诉我收件人邮箱、主题和想说的内容…",
+                          "Enter a recipient’s email address, a subject and a few details…",
+                        )
+                    : chat?.saved
+                      ? t(
+                          "继续修改，或说「发送这封邮件」进入核对…",
+                          "Ask for changes, or type “Send this email” to review…",
+                        )
+                      : t("继续补充信息，或告诉我想怎么修改…", "Add details or tell me what to change…")
               }
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -433,13 +466,22 @@ export function ChatPane({
               }}
             />
             <div className="composer-tools">
-              <Recipient
-                key={session.account.email}
-                session={session}
-                disabled={active}
-                insert={insertRecipient}
-              />
-              <Sender session={session} disabled={active} />
+              {reply ? (
+                <span className="reply-from">
+                  <Mail size={15} />
+                  {reply.thread.from}
+                </span>
+              ) : (
+                <>
+                  <Recipient
+                    key={session.account.email}
+                    session={session}
+                    disabled={active}
+                    insert={insertRecipient}
+                  />
+                  <Sender session={session} disabled={active} />
+                </>
+              )}
               <div className="spacer" />
               <IconButton
                 className="submit"
@@ -467,9 +509,19 @@ export function ChatPane({
       </div>
       <div className="privacy">
         <ShieldCheck size={14} />
-        {local
-          ? t("当前为示例邮箱，草稿仅保存在本机", "Demo account · Drafts stay on this device")
-          : t("只保存到草稿箱，不会自动发送", "Saved to Drafts. Nothing is sent automatically.")}
+        {reply
+          ? t(
+              "生成回复时，原信正文和回复内容会交给写作模型。发送前需要确认。",
+              "The model receives the original text and your reply. Sending requires confirmation.",
+            )
+          : local
+            ? t("当前为示例邮箱，草稿仅保存在本机", "Demo account · Drafts stay on this device")
+            : session.account.server?.protocol === "pop3"
+              ? t(
+                  "POP3 草稿保存在本机，不会自动发送",
+                  "POP3 drafts stay on this device. Sending requires confirmation.",
+                )
+              : t("只保存到草稿箱，不会自动发送", "Saved to Drafts. Nothing is sent automatically.")}
       </div>
     </div>
   )

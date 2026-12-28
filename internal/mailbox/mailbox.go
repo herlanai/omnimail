@@ -1,15 +1,11 @@
-// Package mailbox reads IMAP folders, saves drafts and submits explicitly sent mail.
+// Package mailbox reads IMAP folders and POP3 messages, saves drafts and submits explicitly sent mail.
 package mailbox
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"mime"
-	"net"
-	"net/mail"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,19 +15,20 @@ import (
 )
 
 type Account struct {
-	Email        string         `json:"email"`
-	Host         string         `json:"host"`
-	Port         int            `json:"port"`
-	Username     string         `json:"username,omitempty"`
-	DraftsFolder string         `json:"draftsFolder,omitempty"`
-	Password     string         `json:"-"`
-	SMTPHost     string         `json:"smtpHost,omitempty"`
-	SMTPPort     int            `json:"smtpPort,omitempty"`
-	SMTPUsername string         `json:"smtpUsername,omitempty"`
-	StartTLS     bool           `json:"startTLS,omitempty"`
-	OAuthToken   string         `json:"-"`
-	SMTPPassword string         `json:"-"`
-	roots        *x509.CertPool // nil uses the system trust store
+	Email            string         `json:"email"`
+	Protocol         string         `json:"protocol,omitempty"`
+	IncomingStartTLS bool           `json:"incomingStartTLS,omitempty"`
+	Host             string         `json:"host"`
+	Port             int            `json:"port"`
+	Username         string         `json:"username,omitempty"`
+	DraftsFolder     string         `json:"draftsFolder,omitempty"`
+	Password         string         `json:"-"`
+	SMTPHost         string         `json:"smtpHost,omitempty"`
+	SMTPPort         int            `json:"smtpPort,omitempty"`
+	SMTPUsername     string         `json:"smtpUsername,omitempty"`
+	StartTLS         bool           `json:"startTLS,omitempty"`
+	SMTPPassword     string         `json:"-"`
+	roots            *x509.CertPool // nil uses the system trust store
 }
 
 type Attachment struct {
@@ -49,6 +46,8 @@ type Message struct {
 	Bcc         string       `json:"bcc,omitempty"`
 	Subject     string       `json:"subject"`
 	Body        string       `json:"body"`
+	RichBody    string       `json:"richBody,omitempty"` // Sanitized read-only HTML.
+	Full        bool         `json:"-"`                  // Complete body available for local caching.
 	HTML        string       `json:"html,omitempty"`
 	Markdown    string       `json:"markdown,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
@@ -78,49 +77,41 @@ func (s *session) close() {
 }
 
 func connect(ctx context.Context, account Account) (*session, error) {
-	addr, err := mail.ParseAddress(account.Email)
-	if err != nil || addr.Address != account.Email || (account.Password == "" && account.OAuthToken == "") {
-		return nil, errors.New("请填写有效的邮箱地址和客户端授权码")
-	}
-	if account.OAuthToken != "" && !strings.EqualFold(account.Host, "imap.gmail.com") {
-		return nil, errGoogle
-	}
-	if account.Username == "" {
-		account.Username = account.Email
-	}
-	if account.Port == 0 {
-		account.Port = 993
-	}
-	if account.Port < 1 || account.Port > 65535 || account.Host == "" ||
-		strings.ContainsAny(account.Host, " /@\t\r\n") || strings.ContainsAny(account.DraftsFolder, "\r\n\x00") {
-		return nil, errUnavailable
-	}
+	return connectIMAP(ctx, account, 45*time.Second, nil)
+}
 
-	// IMAP commands can outlive DialContext. Tear down the connection on
-	// cancellation too, including while waiting for the greeting or APPEND.
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	dialer := tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: 12 * time.Second},
-		Config:    &tls.Config{ServerName: account.Host, MinVersion: tls.VersionTLS12, RootCAs: account.roots},
+func connectIMAP(ctx context.Context, account Account, limit time.Duration, updates *imapclient.UnilateralDataHandler) (*session, error) {
+	if account.Protocol == "pop3" {
+		return nil, errProtocol
 	}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(account.Host, strconv.Itoa(account.Port)))
+	if err := account.prepareIncoming(); err != nil {
+		return nil, err
+	}
+	conn, closeConn, err := account.dialIncoming(ctx, limit)
 	if err != nil {
-		cancel()
 		return nil, errUnavailable
 	}
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	c := imapclient.New(conn, &imapclient.Options{WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader}})
-	s := &session{c, account, func() { stop(); cancel() }}
+	options := &imapclient.Options{
+		WordDecoder:           &mime.WordDecoder{CharsetReader: charset.Reader},
+		TLSConfig:             account.tlsConfig(account.Host),
+		UnilateralDataHandler: updates,
+	}
+	var c *imapclient.Client
+	if account.IncomingStartTLS {
+		c, err = imapclient.NewStartTLS(conn, options)
+		if err != nil {
+			closeConn()
+			return nil, errUnavailable
+		}
+	} else {
+		c = imapclient.New(conn, options)
+	}
+	s := &session{c, account, closeConn}
 	if c.WaitGreeting() != nil {
 		s.close()
 		return nil, errUnavailable
 	}
-	if account.OAuthToken != "" {
-		if c.Authenticate(googleAuth{account.Email, account.OAuthToken}) != nil {
-			s.close()
-			return nil, errGoogle
-		}
-	} else if c.Login(account.Username, account.Password).Wait() != nil {
+	if c.Login(account.Username, account.Password).Wait() != nil {
 		s.close()
 		return nil, errors.New("IMAP 登录失败，请确认已开启 IMAP 并使用客户端授权码")
 	}
@@ -136,6 +127,15 @@ func connect(ctx context.Context, account Account) (*session, error) {
 
 // Verify checks access without writing test messages or creating folders.
 func Verify(ctx context.Context, a Account) error {
+	if a.Protocol == "pop3" {
+		p, err := connectPOP(ctx, a)
+		if err != nil {
+			return err
+		}
+		defer p.close()
+		p.quit()
+		return nil
+	}
 	s, err := connect(ctx, a)
 	if err != nil {
 		return err

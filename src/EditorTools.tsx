@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { Editor } from "@tiptap/core"
 import { BubbleMenu } from "@tiptap/react/menus"
 import { Button, IconButton, Dialog, Input, Popover } from "@openvibekit/ceraui"
@@ -30,9 +30,11 @@ import {
 import { useLocale } from "./locale"
 import type { Session } from "./api"
 import { WritingAssist } from "./WritingAssist"
+import { mailQuote } from "./mail-format"
 
 type Props = {
   editor: Editor
+  subject: string
   session: Session
   busy: boolean
   image: (file: File) => void
@@ -40,8 +42,12 @@ type Props = {
 
 const bubbleOptions = { placement: "top", offset: 9 } as const
 const levels = [1, 2, 3, 4, 5, 6] as const
-export function EditorTools({ editor, session, busy, image }: Props) {
+export function EditorTools({ editor, subject, session, busy, image }: Props) {
   const { t } = useLocale()
+  const { doc, selection } = editor.state
+  const quote = useMemo(() => mailQuote(doc, subject), [doc, subject])
+  const label =
+    selection.empty && quote?.empty && quote.original ? t("AI 回复", "AI reply") : t("AI 写作", "AI writing")
   const [url, setUrl] = useState<string | null>(null)
   const [assist, setAssist] = useState(false)
   const [slash, setSlash] = useState<{ from: number; to: number; x: number; y: number; q: string }>()
@@ -360,13 +366,13 @@ export function EditorTools({ editor, session, busy, image }: Props) {
         <Button
           size="sm"
           className="writing-button"
-          aria-label={t("AI 写作", "AI writing")}
-          title={t("AI 写作", "AI writing")}
+          aria-label={label}
+          title={label}
           disabled={busy}
           onClick={() => setAssist(true)}
         >
           <Sparkles size={15} />
-          <span>{t("AI 写作", "AI writing")}</span>
+          <span>{label}</span>
         </Button>
       </div>
       {!busy && url === null && !assist && (
@@ -435,7 +441,9 @@ export function EditorTools({ editor, session, busy, image }: Props) {
           </form>
         </Dialog>
       )}
-      {assist && <WritingAssist editor={editor} session={session} close={() => setAssist(false)} />}
+      {assist && (
+        <WritingAssist editor={editor} quote={quote} session={session} close={() => setAssist(false)} />
+      )}
     </>
   )
 }

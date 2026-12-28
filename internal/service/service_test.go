@@ -159,6 +159,9 @@ func TestFailedPersistenceDoesNotPublishDraft(t *testing.T) {
 	s := openDemo(t, dir)
 	before := s.State(ctx, struct{}{})
 	// A directory at the destination causes atomic rename to fail even as root.
+	if err := os.Rename(filepath.Join(dir, "workspace.json"), filepath.Join(dir, "before.json")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(filepath.Join(dir, "workspace.json"), 0700); err != nil {
 		t.Fatal(err)
 	}

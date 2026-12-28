@@ -445,7 +445,7 @@
   accent-color: var(--ce-accent);
 }
 @container (max-width:690px) {
-  .manual-tools .ce-button > span {
+  .manual-tools .ce-button:not(.writing-button) > span {
     display: none;
   }
   .manual-tools .ce-button {
