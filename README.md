@@ -1,77 +1,109 @@
 # OmniMail
 
-OmniMail 是一个从对话开始的 macOS 邮件客户端。用中文或英文说出收件人、主题、正文要点和发件邮箱，OmniMail 会把草稿写入对应邮箱。**对话只起草和修改邮件，发送需要你在编辑器中单独确认。**
+**English** · [简体中文](README.zh-CN.md)
 
-界面默认跟随系统语言。中文环境显示简体中文，其他环境显示英文。可在「设置 → 邮箱账号 → 界面语言」固定为简体中文或 English。
+OmniMail is a macOS email client that opens in chat. Tell it who you're writing to, what you want to say, and which account to use. OmniMail saves the message in that account's Drafts folder. You can revise it in chat. **Sending always requires your confirmation in the editor.**
 
-![OmniMail 对话首页](docs/home.png)
+The interface follows your system language by default. It uses Simplified Chinese on Chinese-language systems and English elsewhere. To override this, open **Settings → Mail accounts → Language**.
 
-[英文界面](docs/english.png) · [新邮件](docs/editor.png) · [阅读与整理](docs/reader.png) · [窄窗口阅读](docs/reader-small.png) · [回复邮件](docs/reply.png) · [账号设置](docs/settings.png)
+![OmniMail home screen with a chat prompt and a choice of sending accounts](docs/english.png)
 
-## 试写一封邮件
+[Chinese interface](docs/home.png) · [New mail](docs/en/editor.png) · [Reading and organizing mail](docs/en/reader.png) · [Narrow window](docs/en/reader-small.png) · [Reply](docs/en/reply.png) · [Account settings](docs/en/settings.png)
 
-首次打开就有两个本机示例邮箱 `lin@example.com` 和 `studio@example.com`，邮件和联系人均为虚构数据。任选一句输入并按回车，按 Shift + Enter 可换行。
+## Try your first draft
 
-> 给林夏写封邮件，主题是设计评审，问她周四下午有没有时间，用 studio@example.com 邮箱来写。
+You can try OmniMail without connecting a mailbox or an AI model. The two demo accounts, `lin@example.com` and `studio@example.com`, use fictional messages and contacts stored on your Mac.
+
+Choose **Meeting invite** or type a request in English or Chinese. Press **Enter** to submit it or **Shift + Enter** to add a line break.
 
 > Write to siyuan@example.com to invite them to a meeting next Friday afternoon about the new design.
 
-核对草稿后可继续输入「语气更正式一些」「把周四改成周五」或「Make it shorter」，点「已保存至草稿箱」查看最新版本。⌘ N 开始新对话，⌘ K 查找最近的对话。
+To specify the sender and subject in the same request, try this in a new chat.
 
-- 写信框的加号可输入地址，填写姓名即可把联系人保存到当前邮箱的本地通讯录。遇到同名联系人或无法识别的发件邮箱时，请补充地址。
-- 换用另一发件邮箱会在新邮箱另存草稿。原草稿仍保留，删除对话也不会删除草稿。
-- 顶栏可在象牙白、青瓷、雾蓝、胭脂和丁香之间切换，月亮按钮切换深浅模式。[查看深色青瓷](docs/celadon.png)
+> Email xia@example.com from studio@example.com with the subject "Design review" saying "Are you free on Thursday afternoon to review the mockups?"
 
-![对话修改草稿](docs/draft.png)
+Ask for a revision such as “Make it more formal” or “Make it shorter.” Select **Saved to Drafts** to find the latest version. Use **⌘ N** to start a new chat and **⌘ K** to search recent chats.
 
-## 新邮件与发送
+- Use **+** to enter an address. Add a name to save the contact in the current account's local address book. If a name matches multiple contacts or OmniMail can't identify the sender, provide the email address.
+- Switching the sending account saves a new copy in that account and keeps the original draft. Deleting a chat leaves its draft in the mailbox.
+- Choose Ivory, Celadon, Mist, Rose, or Lilac in the top bar. The moon and sun buttons switch between light and dark modes. [Preview Celadon in dark mode](docs/en/celadon.png).
 
-点击顶栏「新邮件」或按 ⌘ Shift N 打开 Tiptap 编辑器。可填写多个收件人、抄送和密送。正文支持直接输入或粘贴 Markdown。在行首输入 `#` 或 `##` 后按空格即可设置标题，也可以输入 `/` 插入列表、引用或表格。正文图片合计最多 1 MiB，附件最多 20 个、合计 5 MiB。
+![A draft revised in chat and saved to the selected mailbox](docs/en/draft.png)
 
-配置模型后，点击「AI 写作」可对选段或全文润色、缩短、翻译，也可以输入要求起草正文。预览后手动应用，可撤销。要保留修改，请点「保存草稿」或「保存并关闭」。
+## Compose and send
 
-从对话点「检查并发送」进入编辑器。核对发件邮箱、收件人、正文和附件，依次点「发送」「确认发送」。示例邮箱只在本机模拟发送。真实邮箱通过 SMTP 提交，服务器接受邮件后仍可能投递失败。
+Open **New mail** or press **⌘ Shift N** to write directly in the Tiptap editor. You can add multiple recipients, Cc, and Bcc.
 
-更新远程草稿时，OmniMail 先保存新版，再移除符合安全替换条件的旧版。第三方草稿或服务器缺少 UIDPLUS 支持时会保留原件并提示。
+- Type or paste Markdown directly into the message. At the start of a line, type `#` or `##` followed by a space to create a heading. Type `/` to insert a list, quote, or table.
+- Inline images can total up to 1 MiB. You can attach up to 20 files totaling 5 MiB.
+- With a writing model configured, use **AI writing** to polish, shorten, or translate a selection or the entire message. You can also draft from instructions. Preview the result before applying it and undo the change if needed.
+- Choose **Save draft** or **Save & close** to keep your edits.
 
-## 阅读与整理
+To send a draft from chat, choose **Review & send**. Check the sender, recipients, message, and attachments, then select **Send** and **Confirm send**. Demo accounts simulate sending locally. Connected accounts submit mail over SMTP. A server can accept a message that later fails to reach the recipient.
 
-- 阅读工具栏提供回复、转发、标记已读或未读、独立窗口和翻译。独立窗口显示只读的纯文本快照。标题旁可切换星标，草稿可直接编辑。
-- 「更多操作 → 用这封邮件…」可在对话中起草回复、用作新邮件模板或复制正文。「更多操作」也可以将邮件移到「垃圾邮件」或「已删除」，再移回收件箱。真实邮箱通过 IMAP 同步这些移动以及已读和星标状态。
-- 「广告邮件」和「订阅」由本机根据主题和发件人分类。在「更多操作」中调整分类只影响当前邮件，不会退订或移动服务器邮件。
+When you update a remote draft, OmniMail saves the new version first. It removes the earlier version only when it can safely identify and replace it. For drafts created by other clients or servers without UIDPLUS support, OmniMail keeps the original and shows a notice.
 
-真实邮箱每个列表最多显示 50 封，收件箱及其分类从最近 100 封中筛选。搜索仅作用于当前列表。IMAP 预览不会自动标为已读，读取正文最多抓取 16 MiB 原始邮件，HTML 转为文字展示。
+## Read and organize mail
 
-## 接入自己的邮箱
+The reading toolbar lets you reply, forward, mark a message as read or unread, translate it, or open a read-only plain-text copy in a separate window. Use the star next to the subject to flag a message, or choose **Edit draft** to resume writing.
 
-**Gmail / Google Workspace**　在 Google Cloud 启用 Gmail API，创建[桌面应用 OAuth 客户端](https://developers.google.com/identity/protocols/oauth2/native-app)。到「设置 → 邮箱账号 → 配置 Google 登录」导入客户端 JSON，或填写 Client ID 和 Client Secret。保存后点「使用 Google 登录」，在系统浏览器中完成授权。应用通过本机随机端口接收回调，使用 PKCE，等待上限为 5 分钟。IMAP 和 SMTP 使用 [Gmail 完整邮件权限](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) `https://mail.google.com/`。移除账号时可选择撤销授权。
+- **More actions → Use this message…** lets you draft a reply in chat, reuse the message as a template, or copy its body.
+- **More actions** also lets you move a message to Spam or Trash and restore it to the Inbox. Connected accounts sync these moves, read status, and stars over IMAP.
+- OmniMail sorts **Promotions** and **Subscriptions** locally by sender and subject. Changing a category affects only that message. It leaves the message on the server and keeps your subscription unchanged.
 
-**IMAP / SMTP**　在服务商处开启 IMAP，到「设置 → 邮箱账号 → 添加邮箱」填写邮箱、授权码或应用专用密码。IMAP 默认使用隐式 TLS 和 993 端口。SMTP 可选 TLS 465 或 STARTTLS 587，服务器留空则只能通过 IMAP 读写邮箱。可自定义登录名、SMTP 独立密码和草稿箱路径。「测试连接」不会发送邮件。
+Each list shows up to 50 messages from a connected account. OmniMail filters the 100 most recent incoming messages for Inbox, Promotions, and Subscriptions. Search covers the current list. IMAP previews preserve unread status. When you open a message, OmniMail fetches up to 16 MiB of raw mail and displays HTML as plain text.
 
-## 写作模型与数据
+## Connect your mailbox
 
-对话默认使用本机中英文规则和模板，无需密钥。在「设置 → 写作模型」填写兼容 OpenAI Chat Completions 的服务地址、模型 ID 和所需密钥。本机可用 `http://127.0.0.1:端口/v1`，远程服务需 HTTPS。
+### Gmail and Google Workspace
 
-| 何时调用模型 | 交给所配置服务的内容 |
+1. Enable the Gmail API in Google Cloud and create a [desktop OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app).
+2. Open **Settings → Mail accounts → Set up Google sign-in**. Import the client JSON file or enter the client ID and client secret, then choose **Save configuration**.
+3. Choose **Sign in with Google** and complete authorization in your system browser.
+
+OmniMail uses PKCE and listens on a random loopback port for up to five minutes. IMAP and SMTP use the [full Gmail mail scope](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) (`https://mail.google.com/`). You can revoke access when removing the account.
+
+### IMAP and SMTP
+
+Enable IMAP with your provider, then open **Settings → Mail accounts → Add account**. Enter your address and the authorization code or app password issued by your provider.
+
+| Service | Connection |
 | --- | --- |
-| 对话起草或改写 | 写信要求和当前草稿的主题、正文。模型需返回包含 `subject` 和 `body` 的 JSON，收发件地址由 Go 在本机解析 |
-| 编辑器 AI 写作 | 写作要求及选段或全文的 Markdown。正文图片用占位符替换，不附带附件或收发件人字段 |
-| 阅读时主动翻译 | 邮件正文和翻译要求。部分示例邮件自带离线译文 |
+| IMAP | Implicit TLS on port 993 by default |
+| SMTP | Implicit TLS on port 465 or STARTTLS on port 587 |
 
-文字本身可能含邮箱地址、引用和链接。模型只能返回文本，无法操作邮箱。
+Leave the SMTP server blank to read mail and manage drafts without sending. You can set a custom login name, a separate SMTP password, and a Drafts folder path. **Test connection** checks the settings without sending mail.
 
-桌面版将账号配置、联系人、示例邮件、本地分类、对话和草稿文本保存在 `~/Library/Application Support/OmniMail/workspace.json`，文件权限为 `0600`。邮箱密码和授权码、Google 客户端密钥和令牌、模型密钥由系统钥匙串保管。浏览器预览使用独立的 `Preview` 目录和钥匙串服务名，仅供本机开发，未提供多用户身份认证。可用 `OMNIMAIL_DATA_DIR` 指定数据目录。
+## Writing models and data
 
-## 构建与开发
+Chat uses local English and Chinese rules and templates by default, with no API key required. To use a model, open **Settings → Writing model** and enter an OpenAI Chat Completions-compatible service URL, model ID, and API key if required. Local services can use `http://127.0.0.1:<port>/v1`. Remote services require HTTPS.
 
-项目使用 [OmniGo](https://github.com/herlanai/omnigo) 原生窗口和 OmniWeb 类型化 RPC。TanStack Start 预渲染首页，Go 嵌入 `dist/client`，安装后不需要 Node 服务。前端使用 OpenVibeKit CeraUI 的 CeraProvider、Surface、Button、Dialog、Popover 和表单组件等。仓库附带其 MIT 授权的 0.1.0 安装包。账号、邮件列表、详情和草稿工作流参考 Feo，不会导入 Feo 的私有配置。
+| Action | What the configured service receives |
+| --- | --- |
+| Draft or revise in chat | Your request plus the current subject and body. The model returns JSON with `subject` and `body`. Go resolves sender and recipient addresses locally. |
+| Use AI writing in the editor | Your instructions and the selected text or full body in Markdown. Placeholders replace inline images. Attachments and address fields stay local. |
+| Request a translation while reading | The message body and translation instructions. Some demo messages include an offline translation. |
 
-使用 Apple Silicon Mac、Go 1.26.6 或更高版本、Node.js 24 和 pnpm 10.33。Go 模块与前端 SDK 共用同级的 `../omnigo`。本次验证的提交为 `76bee35598f2`。若本机尚无该仓库，可在 OmniMail 目录执行以下两条命令。
+The text itself may contain email addresses, quotes, or links. The model returns text and has no direct access to your mailbox.
+
+The desktop app stores account settings, contacts, demo mail, local categories, chats, and draft text in `~/Library/Application Support/OmniMail/workspace.json` with file permissions `0600`. The system keychain holds mailbox passwords and authorization codes, Google client secrets and tokens, and model API keys.
+
+The browser preview uses a separate `Preview` directory and keychain service. It is intended for local development and has no multi-user authentication. Set `OMNIMAIL_DATA_DIR` to override the data directory.
+
+## Build and develop
+
+[OmniGo](https://github.com/herlanai/omnigo) provides native windows and typed OmniWeb RPC. TanStack Start prerenders the home page. Go embeds `dist/client`, so the installed app runs without a Node.js server.
+
+The interface uses OpenVibeKit CeraUI components including CeraProvider, Surface, Button, Dialog, Popover, ScrollArea, and form controls. The repository includes the [MIT-licensed CeraUI 0.1.0 package](packages/openvibekit-ceraui-0.1.0.tgz). Feo inspired the account, message list, reading, and draft workflows. OmniMail keeps its configuration separate from Feo.
+
+Use an Apple Silicon Mac with Go 1.26.6 or later, Node.js 24, and pnpm 10.33. The Go module and frontend SDK both use a sibling checkout of OmniGo at `../omnigo`. If you don't have that checkout, run these commands from the OmniMail directory to get the tested revision.
 
 ```sh
 git clone https://github.com/herlanai/omnigo.git ../omnigo
 git -C ../omnigo checkout 76bee35598f2
 ```
+
+Install the dependencies, build the frontend, and start the desktop app.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -79,17 +111,21 @@ pnpm build
 pnpm start
 ```
 
-| 命令 | 用途 |
+| Command | Purpose |
 | --- | --- |
-| `pnpm dev` | 同时启动本机 Go 接口和 Vite，打开 http://127.0.0.1:5186 |
-| `pnpm preview` | 在构建后用 Go 托管静态页面，打开 http://127.0.0.1:7386 |
-| `pnpm contracts` | 修改 RPC 类型后从 Go 重新生成 src/services.gen.ts |
-| `pnpm check` | TypeScript 类型检查与 Go 单元测试 |
-| `go vet ./...` 和 `go test -race ./...` | 静态检查和竞态检测。测试涉及本地持久化及模拟 IMAP、SMTP、Google OAuth 和写作模型，需要允许本机回环连接 |
-| `pnpm test` | 生产构建后用系统安装的 Google Chrome 运行 Playwright，测试数据与日常账号隔离 |
+| `pnpm dev` | Run the local Go API and Vite at [127.0.0.1:5186](http://127.0.0.1:5186). |
+| `pnpm preview` | Serve the built frontend with Go at [127.0.0.1:7386](http://127.0.0.1:7386). |
+| `pnpm contracts` | Regenerate `src/services.gen.ts` from Go after changing RPC types. |
+| `pnpm check` | Run TypeScript checks and Go unit tests. |
+| `go vet ./...` and `go test -race ./...` | Run static analysis and race detection. Tests cover local persistence and simulated IMAP, SMTP, Google OAuth, and model services. Allow loopback connections. |
+| `pnpm test` | Build for production and run Playwright in the installed Google Chrome browser with isolated test data. |
 
-## 打包与安装
+## Package and install
 
-在 Apple Silicon Mac 上安装 Google Chrome 和带 `venv`、`pip` 的 Python 3，运行 `pnpm package`。首次打包会在 `build/package-env` 中安装 DMG 工具。脚本生成 `build/OmniMail.app` 和 `build/OmniMail-darwin-arm64.dmg`，并校验签名与磁盘映像。若只需应用，运行 `pnpm icon`、`pnpm build` 后执行 `bash scripts/package.sh --app`。
+On an Apple Silicon Mac, install Google Chrome and Python 3 with `venv` and `pip`, then run `pnpm package`. The first run installs the disk image tools in `build/package-env`. The script produces `build/OmniMail.app` and `build/OmniMail-darwin-arm64.dmg` and verifies the app signature and disk image.
 
-打开 DMG，把 OmniMail 拖到 Applications，推出磁盘映像后从「应用程序」启动。安装包使用本地临时签名，未使用 Developer ID 签名或公证。第三方许可位于应用包的 `Contents/Resources/licenses`。另见[应用图标与首页插图来源](docs/icon.md)。
+To build only the app, run `pnpm icon`, `pnpm build`, then `bash scripts/package.sh --app`.
+
+Open the DMG, drag OmniMail into Applications, eject the disk image, and launch OmniMail from Applications. The app uses an ad hoc signature. It has no Developer ID signature or Apple notarization.
+
+The app bundle includes third-party licenses under `Contents/Resources/licenses`. The [icon and illustration credits](docs/icon.md) are available in Chinese.
