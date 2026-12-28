@@ -176,6 +176,7 @@ type Wire25 = {
   "id"?: string;
   "offset"?: number;
   "cached"?: boolean;
+  "peek"?: boolean;
 };
 
 type Wire27 = {
@@ -196,6 +197,7 @@ type Wire27 = {
   "date": string;
   "unread": boolean;
   "starred": boolean;
+  "pinned"?: boolean;
   "warning"?: string;
 };
 
@@ -270,6 +272,7 @@ export type Services = {
   "mail.chat": { input: Wire18; output: Wire15 };
   "mail.compose": { input: Wire19; output: Wire22 };
   "mail.download": { input: Wire23; output: Wire24 };
+  "mail.export": { input: Wire25; output: Wire24 };
   "mail.list": { input: Wire25; output: Wire26 };
   "mail.read": { input: Wire25; output: Wire26 };
   "mail.reader": { input: Wire28; output: Wire3 };

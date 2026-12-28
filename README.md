@@ -85,6 +85,8 @@ You can also pass flags directly. Use `--body-file -` for plain text on stdin or
 
 ## Read and organize mail
 
+Right-click a message or focus its row and press Shift + F10 to reply, reply all, forward, flag, move, or open it in a separate window. Opening the menu preserves unread status. Pins stay on this device. Flags use the same setting as stars. **Export message** creates an `.eml` copy from the available body and attachments. It omits the original transport headers.
+
 Open **AI assistant** in the reading toolbar to draft a reply, summarize the message or extract action items. You can give the assistant instructions such as “Ask if we can meet at 2 pm instead.” Preview the reply and choose **Open in editor** to edit it above the quoted original. OmniMail fills in the recipient and subject locally. You can also copy the summary or action items without creating a draft.
 
 Choose **Translate message** for an English or Simplified Chinese translation alongside the original. The reading toolbar also lets you reply, forward, mark a message as read or unread, or open a read-only plain-text copy in a separate window. Use the star next to the subject to flag a message, or choose **Edit draft** to resume writing.

@@ -26,24 +26,23 @@ import {
 import { call, getError, type Letter, type Message, type Session } from "./api"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
+import { destinations, messageLetter, type MailAction } from "./mail-actions"
 import type { Folder } from "./MailPane"
 import { ReaderAI, readerText } from "./ReaderAI"
 import { formattedBody, plainBody, ReaderBody } from "./ReaderBody"
 import { ReaderAttachments } from "./ReaderAttachments"
 import "./reader.css"
 
-type Action =
-  "read" | "unread" | "star" | "unstar" | "promotions" | "subscriptions" | "inbox" | "trash" | "junk"
 type Props = {
   m: Message
-  waitForRead: () => Promise<void> | undefined
+  onAction: (action: MailAction) => Promise<void>
+  menuBusy: boolean
   folder: Folder
   session: Session
   navigation?: ReactNode
   back: () => void
   compose: (d: Letter) => void
   reply: (value: string, initial?: Letter, original?: string) => void
-  update: (message: Message | undefined, notice?: string) => void
 }
 
 // Some immutable examples have offline translations when no model is set.
@@ -64,10 +63,19 @@ const demoEnglish: Record<string, string> = {
   "sent-1": "Hi Ran,\n\nI’ll be joining the book club this month too. See you this weekend!",
 }
 
-function previewWindow(m: Message, dark: boolean, rich: DocumentFragment | null) {
+export function openPreview() {
   const view = window.open("", "_blank", "popup,width=820,height=760")
+  if (view) view.opener = null
+  return view
+}
+
+export function previewWindow(
+  m: Message,
+  dark: boolean,
+  rich: DocumentFragment | null,
+  view = openPreview(),
+) {
   if (!view) return false
-  view.opener = null
   const doc = view.document
   doc.title = m.subject + " · OmniMail"
   doc.body.style.cssText =
@@ -96,10 +104,11 @@ function previewWindow(m: Message, dark: boolean, rich: DocumentFragment | null)
   return true
 }
 
-export function Reader({ m, waitForRead, folder, session, navigation, back, compose, reply, update }: Props) {
+export function Reader({ m, onAction, menuBusy, folder, session, navigation, back, compose, reply }: Props) {
   const { en, t } = useLocale()
   const { email, local } = session.account
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const busy = working || menuBusy
   const [error, setError] = useState("")
   const [info, setInfo] = useState(false)
   const detailsId = useId()
@@ -119,7 +128,7 @@ export function Reader({ m, waitForRead, folder, session, navigation, back, comp
   const dark = session.state.prefs.dark
   const formatted = useMemo(() => formattedBody(m.richBody, dark), [m.richBody, dark])
   const rich = plain ? null : formatted
-  const category = folder === "inbox" || folder === "subscriptions" || folder === "promotions"
+  const moves = destinations(folder)
   const name = m.fromName || m.from
   const date = new Date(m.date).toLocaleString(en ? "en" : "zh-CN", {
     dateStyle: "medium",
@@ -138,26 +147,8 @@ export function Reader({ m, waitForRead, folder, session, navigation, back, comp
       setBusy(false)
     }
   }
-  function act(action: Action) {
-    void run(async () => {
-      if (action === "unread") await waitForRead()
-      await call("mail.action", { ...query, action })
-      if (action === "read" || action === "unread") update({ ...m, unread: action === "unread" })
-      else if (action === "star" || action === "unstar") {
-        if (folder === "starred" && action === "unstar") update(undefined, t("已取消星标", "Star removed"))
-        else update({ ...m, starred: action === "star" })
-      } else {
-        const moved = {
-          promotions: t("已归入广告邮件", "Moved to Promotions"),
-          subscriptions: t("已归入订阅", "Moved to Subscriptions"),
-          inbox: t("已移回收件箱", "Moved back to Inbox"),
-          trash: t("已移入已删除", "Moved to Trash"),
-          junk: t("已移入垃圾邮件", "Moved to Spam"),
-        }
-        update(undefined, moved[action])
-      }
-      await session.refresh()
-    })
+  function act(action: MailAction) {
+    void run(() => onAction(action))
   }
   function translate() {
     void run(async () => {
@@ -175,7 +166,7 @@ export function Reader({ m, waitForRead, folder, session, navigation, back, comp
   }
   function draftReply() {
     if (model && body.trim()) {
-      reply("", letter(false), body.trim())
+      reply("", messageLetter(m, email, "reply", en), body.trim())
       return
     }
     const address = outgoing ? m.to : m.from
@@ -186,25 +177,7 @@ export function Reader({ m, waitForRead, folder, session, navigation, back, comp
     )
   }
   function newLetter(forward: boolean, suggestion = "") {
-    compose(letter(forward, suggestion))
-  }
-  function letter(forward: boolean, suggestion = ""): Letter {
-    const caption = forward ? t("转发邮件", "Forwarded message") : t("原邮件", "Original message")
-    const heading = forward ? "Fwd: " : "Re: "
-    const original = [caption, m.from + " · " + date, subject, "", body]
-      .join("\n")
-      .split("\n")
-      .map((line) => "> " + line)
-      .join("\n")
-    return {
-      from: email,
-      to: forward ? "" : outgoing ? m.to : m.from,
-      subject: (forward ? /^(fwd?|转发)[:：]/i : /^(re|回复)[:：]/i).test(subject)
-        ? subject
-        : heading + subject,
-      body: suggestion + "\n\n" + original,
-      attachments: forward ? m.attachments : undefined,
-    }
+    compose(messageLetter(m, email, forward ? "forward" : "reply", en, suggestion))
   }
   function show(type: "use" | "translate" | "ai") {
     setError("")
@@ -300,20 +273,16 @@ export function Reader({ m, waitForRead, folder, session, navigation, back, comp
               )
               return (
                 <>
-                  {category &&
-                    folder !== "promotions" &&
+                  {moves.promotions &&
                     item(Megaphone, t("归入广告邮件", "Move to Promotions"), () => act("promotions"))}
-                  {category &&
-                    folder !== "subscriptions" &&
+                  {moves.subscriptions &&
                     item(Rss, t("归入订阅", "Move to Subscriptions"), () => act("subscriptions"))}
-                  {["junk", "trash", "subscriptions", "promotions"].includes(folder) &&
-                    item(Undo2, t("移回收件箱", "Move to Inbox"), () => act("inbox"))}
+                  {moves.inbox && item(Undo2, t("移回收件箱", "Move to Inbox"), () => act("inbox"))}
                   {item(Sparkles, t("用这封邮件…", "Use this message…"), () => show("use"))}
                   <hr />
                   {item(Languages, t("翻译邮件", "Translate message"), () => show("translate"))}
-                  {(category || folder === "starred") &&
-                    item(ShieldAlert, t("移入垃圾邮件", "Move to Spam"), () => act("junk"))}
-                  {folder !== "trash" && item(Trash2, t("移入已删除", "Move to Trash"), () => act("trash"))}
+                  {moves.junk && item(ShieldAlert, t("移入垃圾邮件", "Move to Spam"), () => act("junk"))}
+                  {moves.trash && item(Trash2, t("移入已删除", "Move to Trash"), () => act("trash"))}
                 </>
               )
             }}
@@ -326,22 +295,7 @@ export function Reader({ m, waitForRead, folder, session, navigation, back, comp
           <div className="reading-head">
             <h2 dir="auto">{subject}</h2>
             {isDraft ? (
-              <Button
-                size="sm"
-                onClick={() =>
-                  compose({
-                    from: email,
-                    id: m.id,
-                    to: m.to,
-                    cc: m.cc,
-                    bcc: m.bcc,
-                    subject: m.subject,
-                    body: m.body,
-                    markdown: m.markdown,
-                    attachments: m.attachments,
-                  })
-                }
-              >
+              <Button size="sm" onClick={() => compose(messageLetter(m, email, "edit", en))}>
                 <PenLine size={15} />
                 {t("编辑草稿", "Edit draft")}
               </Button>

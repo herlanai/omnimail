@@ -207,3 +207,32 @@ func TestConcurrentActionsAreSerialized(t *testing.T) {
 		t.Fatalf("wrong target count after concurrent actions: %d", matches)
 	}
 }
+
+func TestPinnedOrderAndPeek(t *testing.T) {
+	ctx, s := t.Context(), openDemo(t, t.TempDir())
+	query := MailQuery{Email: personal, Folder: "inbox", ID: "in-3", Peek: true}
+	action(t, s, personal, "inbox", query.ID, "pin")
+	s = openDemo(t, s.dir)
+	rows := s.List(ctx, query).Messages
+	if len(rows) < 4 || !rows[0].Pinned || rows[0].ID != query.ID || rows[1].ID != "in-0" {
+		t.Fatal("pin order did not persist")
+	}
+	page := query
+	page.Offset = 1
+	if got := s.List(ctx, page).Messages; !reflect.DeepEqual(got, rows[1:]) {
+		t.Fatal("offset was applied before pin order")
+	}
+	if peek := s.Read(ctx, query); peek.Error != "" || len(peek.Messages) != 1 || !peek.Messages[0].Unread || peek.Messages[0].Body == "" {
+		t.Fatal("peek should fetch the full body without marking read", peek.Error)
+	}
+	if !listed(t, s, personal, "inbox", query.ID, true).Unread {
+		t.Fatal("peek changed unread status")
+	}
+	if r := s.Action(ctx, ActionInput{work, "inbox", query.ID, "pin"}); r.Error == "" {
+		t.Fatal("pinned another account's mail")
+	}
+	action(t, s, personal, "inbox", query.ID, "unpin")
+	if first := s.List(ctx, query).Messages[0]; first.Pinned || first.ID != "in-0" {
+		t.Fatal("unpin failed")
+	}
+}

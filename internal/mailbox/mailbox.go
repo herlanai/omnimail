@@ -55,6 +55,7 @@ type Message struct {
 	Date        time.Time    `json:"date"`
 	Unread      bool         `json:"unread"`
 	Starred     bool         `json:"starred"`
+	Pinned      bool         `json:"pinned,omitempty"` // Local list metadata, never sent to the server.
 	Warning     string       `json:"warning,omitempty"`
 }
 

@@ -183,6 +183,26 @@ func (s *Service) actionWith(ctx context.Context, r ActionInput, apply func(cont
 		if r.Action == source {
 			return Status{invalidAction}
 		}
+	case "pin", "unpin":
+		if d.localIndex(a.Email, r.Folder, r.ID) < 0 {
+			return Status{staleMessage}
+		}
+		if err := s.update(func(next *store) {
+			if r.Action == "unpin" {
+				delete(next.Pins[a.Email], r.ID)
+				return
+			}
+			if next.Pins == nil {
+				next.Pins = make(map[string]map[string]bool)
+			}
+			if next.Pins[a.Email] == nil {
+				next.Pins[a.Email] = make(map[string]bool)
+			}
+			next.Pins[a.Email][r.ID] = true
+		}); err != nil {
+			return Status{diskError}
+		}
+		return Status{}
 	case "read", "unread", "star", "unstar":
 	default:
 		return Status{invalidAction}
@@ -238,6 +258,7 @@ func (s *Service) actionWith(ctx context.Context, r ActionInput, apply func(cont
 	} else if moving {
 		change = func(next *store) {
 			delete(next.Categories[a.Email], r.ID)
+			delete(next.Pins[a.Email], r.ID)
 			if r.Action == "inbox" && destinationID != "" {
 				next.classify(a.Email, destinationID, "inbox")
 			}

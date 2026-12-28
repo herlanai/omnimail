@@ -76,6 +76,16 @@ func register(ctx context.Context, s *service.Service) *bindings {
 	bind(b, "model.configure", s.Configure)
 	bind(b, "mail.list", s.List)
 	bind(b, "mail.read", s.Read)
+	var desktop *omnigo.Application
+	b.desktop = append(b.desktop, func(app *omnigo.Application) error {
+		desktop = app
+		return nil
+	})
+	bind(b, "mail.export", func(ctx context.Context, q service.MailQuery) service.Progress {
+		return s.Export(ctx, q, func(ctx context.Context, raw []byte) (bool, error) {
+			return saveEML(ctx, desktop, raw)
+		})
+	})
 	bind(b, "mail.reader", func(ctx context.Context, r ReaderRequest) service.Status {
 		m, p, err := s.Reader(ctx, r.Query)
 		if err == nil {

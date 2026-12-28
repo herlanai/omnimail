@@ -87,6 +87,7 @@ type store struct {
 	// Local Inbox category overrides, keyed first by owner and then by the
 	// exact message ID. Older workspaces start with no overrides.
 	Categories map[string]map[string]string `json:",omitempty"`
+	Pins       map[string]map[string]bool   `json:",omitempty"`
 	Chats      []Chat
 	Prefs      Prefs
 	Model      Model

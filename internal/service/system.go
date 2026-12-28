@@ -38,6 +38,7 @@ type workspace struct {
 	AccountSet string
 	Contacts   map[string][]compose.Address
 	Categories map[string]map[string]string `json:",omitempty"`
+	Pins       map[string]map[string]bool   `json:",omitempty"`
 	Chats      []Chat
 	Prefs      Prefs
 	Model      Model
@@ -135,7 +136,7 @@ func (s *Service) loadAccounts(revision string) error {
 
 func (s *Service) saveWorkspace(next store) error {
 	publish := func(revision string) error {
-		history := workspace{AccountSet: revision, Contacts: next.Contacts, Categories: next.Categories,
+		history := workspace{AccountSet: revision, Contacts: next.Contacts, Categories: next.Categories, Pins: next.Pins,
 			Chats: next.Chats, Prefs: next.Prefs, Model: next.Model}
 		tmp, err := os.CreateTemp(s.dir, ".workspace-*")
 		if err != nil {

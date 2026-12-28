@@ -126,7 +126,6 @@ aside {
 .nav-row,
 .key,
 .account-row,
-.from-line,
 .composer-tools,
 .privacy,
 .suggestions,
@@ -843,9 +842,6 @@ dd b {
 .ce-modal.settings {
   width: min(470px, 92vw);
 }
-.ce-modal.edit-dialog {
-  width: min(650px, 94vw);
-}
 .ce-modal .ce-modal-body {
   padding: 26px 28px;
   grid-template-columns: minmax(0, 1fr);
@@ -876,11 +872,6 @@ dd b {
   border-radius: 13px;
   min-width: 0;
 }
-.form-stack textarea {
-  resize: vertical;
-  line-height: 1.75;
-  min-height: 110px;
-}
 .server-fields {
   display: grid;
   gap: 12px;
@@ -888,11 +879,6 @@ dd b {
 }
 .ce-modal .actions button {
   --ce-height: 38px;
-}
-.from-line {
-  color: var(--ce-muted);
-  gap: 8px;
-  overflow-wrap: anywhere;
 }
 .ce-popup.ce-panel {
   padding: 8px;

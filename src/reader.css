@@ -596,3 +596,61 @@ dialog.ce-modal.reader-ai-dialog {
     gap: 1px;
   }
 }
+
+.mail-row {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mail-row[data-menu-open] {
+  background: var(--ce-recess);
+  box-shadow: inset 0 0 0 1px var(--ce-line);
+}
+.mail-row .mail-pin {
+  color: var(--dim);
+  transform: rotate(30deg);
+}
+.mail-context {
+  position: fixed;
+  z-index: 100;
+  width: min(230px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  border-radius: 14px;
+  border: 1px solid var(--ce-line);
+  background: color-mix(in srgb, var(--ce-porcelain) 18%, light-dark(white, #212223));
+  box-shadow:
+    0 10px 34px -5px var(--ce-shadow),
+    0 2px 6px #0001;
+}
+.mail-context button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 33px;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 480;
+  text-align: left;
+}
+.mail-context button:is(:hover, :focus-visible) {
+  outline: none;
+  background: color-mix(in srgb, var(--ce-porcelain) 75%, light-dark(#dfded9, #505254));
+}
+.mail-context button svg {
+  color: var(--dim);
+}
+.mail-context small {
+  margin-left: auto;
+  color: var(--ce-muted);
+  font-size: 11px;
+}
+.mail-context hr {
+  margin: 5px 9px;
+}

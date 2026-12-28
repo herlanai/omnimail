@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react"
 import { call, getError, type Chat, type Draft, type Session } from "./api"
-import { CopyButton, DraftEditor, Sender } from "./shared"
+import { CopyButton, Sender } from "./shared"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
 import { ReplyCard, type ReplyThread } from "./ReplyChat"
@@ -180,20 +180,17 @@ function Recipient({
 
 function Letter({
   chat,
-  saved,
   openDrafts,
   compose,
   pending,
 }: {
   chat: Chat
-  saved: (c: Chat) => void
   openDrafts: () => void
-  compose: (chat: Chat) => void
+  compose: (chat: Chat, reviewSend: boolean) => void
   pending: boolean
 }) {
   const d = chat.draft!
   const { t, en } = useLocale()
-  const [edit, setEdit] = useState(false)
   return (
     <Surface className="letter">
       <div className="letter-head">
@@ -224,27 +221,15 @@ function Letter({
       {chat.warning && <p role="alert">{feedback(chat.warning, en)}</p>}
       <div className="letter-buttons">
         <CopyButton draft={d} />
-        <Button size="sm" disabled={pending} onClick={() => setEdit(true)}>
+        <Button size="sm" disabled={pending} onClick={() => compose(chat, false)}>
           <PenLine size={15} />
           {t("编辑草稿", "Edit draft")}
         </Button>
-        <Button size="sm" variant="primary" disabled={pending} onClick={() => compose(chat)}>
+        <Button size="sm" variant="primary" disabled={pending} onClick={() => compose(chat, true)}>
           <Send size={15} />
           {t("检查并发送", "Review & send")}
         </Button>
       </div>
-      {edit && (
-        <DraftEditor
-          draft={d}
-          messageId={chat.messageId}
-          chatId={chat.id}
-          close={() => setEdit(false)}
-          saved={(c) => {
-            setEdit(false)
-            saved(c)
-          }}
-        />
-      )}
     </Surface>
   )
 }
@@ -257,9 +242,8 @@ export type ChatPaneProps = {
   setText: (s: string) => void
   submit: (value: string) => void
   pending: string
-  saved: (c: Chat) => void
   drafts: () => void
-  compose: (chat: Chat) => void
+  compose: (chat: Chat, reviewSend: boolean) => void
 }
 export function ChatPane({
   reply,
@@ -269,7 +253,6 @@ export function ChatPane({
   setText,
   submit,
   pending,
-  saved,
   drafts,
   compose,
 }: ChatPaneProps) {
@@ -388,7 +371,7 @@ export function ChatPane({
               </div>
             ))}
             {chat?.draft && chat.saved && (
-              <Letter chat={chat} saved={saved} openDrafts={drafts} pending={active} compose={compose} />
+              <Letter chat={chat} openDrafts={drafts} pending={active} compose={compose} />
             )}
             {chat?.draft && !chat.saved && <Partial draft={chat.draft} />}
             {active && (

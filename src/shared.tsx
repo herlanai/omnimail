@@ -1,7 +1,7 @@
-import { Button, IconButton, Popover, Avatar, Dialog, Field, Input, Textarea } from "@openvibekit/ceraui"
+import { Button, IconButton, Popover, Avatar } from "@openvibekit/ceraui"
 import { Check, ChevronDown, ChevronsUpDown, Copy, Mail, Plus, Settings2, X } from "lucide-react"
 import { useState } from "react"
-import { call, getError, type Chat, type Draft, type Session } from "./api"
+import type { Draft, Session } from "./api"
 import { accountName, useLocale } from "./locale"
 
 export function Sender({
@@ -128,87 +128,6 @@ export function CopyButton({ draft }: { draft: Draft }) {
           ? t("请手动复制", "Copy manually")
           : t("复制", "Copy")}
     </Button>
-  )
-}
-
-export function DraftEditor({
-  draft,
-  messageId,
-  chatId,
-  close,
-  saved,
-}: {
-  draft: Draft
-  messageId: string
-  chatId?: string
-  close: () => void
-  saved: (chat: Chat) => void
-}) {
-  const [values, setValues] = useState(draft)
-  const { t } = useLocale()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  return (
-    <Dialog
-      title={t("编辑草稿", "Edit draft")}
-      className="edit-dialog"
-      closeLabel={t("关闭", "Close")}
-      open
-      onOpenChange={(open) => {
-        if (!busy && !open) close()
-      }}
-    >
-      <form
-        className="form-stack"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (busy) return
-          setBusy(true)
-          setError("")
-          try {
-            const data = await call("mail.save", { draft: values, id: chatId, messageId })
-            if (data.chat) saved(data.chat)
-          } catch (e) {
-            setError(getError(e))
-          } finally {
-            setBusy(false)
-          }
-        }}
-      >
-        <div className="from-line">
-          <Mail size={15} />
-          {values.from}
-        </div>
-        <Field label={t("收件人", "To")}>
-          <Input required value={values.to} onValueChange={(to) => setValues({ ...values, to })} />
-        </Field>
-        <Field label={t("主题", "Subject")}>
-          <Input
-            required
-            maxLength={250}
-            value={values.subject}
-            onValueChange={(subject) => setValues({ ...values, subject })}
-          />
-        </Field>
-        <Field label={t("正文", "Message")}>
-          <Textarea
-            required
-            rows={9}
-            value={values.body}
-            onChange={(e) => setValues({ ...values, body: e.target.value })}
-          />
-        </Field>
-        {error && <p role="alert">{error}</p>}
-        <div className="actions">
-          <Button onClick={close} disabled={busy}>
-            {t("取消", "Cancel")}
-          </Button>
-          <Button type="submit" variant="primary" loading={busy}>
-            {t("保存草稿", "Save draft")}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
   )
 }
 

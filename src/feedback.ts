@@ -13,6 +13,7 @@ const messages = new Map(
     当前文件夹不支持此操作: "This action is unavailable for this folder.",
     "操作已取消，请刷新后重试": "Action canceled. Refresh and try again.",
     "无法打开独立阅读窗口，请重试": "Couldn’t open a separate reader. Try again.",
+    "无法导出邮件，请检查保存位置并重试": "Couldn’t export this email. Check the destination and try again.",
     // Connection and local storage
     "请插入有效的 PNG、JPEG、GIF 或 WebP 图片": "Choose a valid PNG, JPEG, GIF or WebP image.",
     "正文图片总大小不能超过 1 MB": "Inline images cannot exceed 1 MB in total.",

@@ -19,6 +19,19 @@ var (
 	errAttachment = errors.New("附件名称或数据无效，或附件合计超过 5 MB")
 )
 
+// ExportEML rebuilds the readable copy from the cached message, including
+// attachments. Only sanitized HTML may be included in a downloaded file.
+func ExportEML(m Message, messageID string) ([]byte, error) {
+	if m.RichBody == "" && m.HTML != "" {
+		m.RichBody = SafeHTML(m.HTML)
+	}
+	m.HTML = m.RichBody
+	if m.Body == "" && m.HTML == "" && m.Preview != "" {
+		return nil, errFormat
+	}
+	return encodeDraft(m, messageID)
+}
+
 func encodeDraft(m Message, messageID string) ([]byte, error) {
 	raw, _, err := encodeMessage(m, messageID, false)
 	return raw, err

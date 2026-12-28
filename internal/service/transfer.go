@@ -99,6 +99,10 @@ func (s *Service) details(m mailbox.Message) MailResult {
 	if len(b) < 2<<20 {
 		return result
 	}
+	return s.downloadBytes(b)
+}
+
+func (s *Service) downloadBytes(b []byte) MailResult {
 	t := &s.transfers
 	t.Lock()
 	defer t.Unlock()
@@ -108,4 +112,31 @@ func (s *Service) details(m mailbox.Message) MailResult {
 	}
 	f.body.Write(b)
 	return MailResult{Download: key}
+}
+
+// Export uses a native save sheet on desktop. Browser previews receive only a
+// short-lived download key. No RPC accepts a client-supplied filesystem path.
+func (s *Service) Export(ctx context.Context, q MailQuery, save func(context.Context, []byte) (bool, error)) Progress {
+	d := s.read()
+	a, ok := d.account(q.Email)
+	if !ok {
+		return Progress{Error: missingAccount}
+	}
+	m, err := s.message(ctx, d, a, q, mailbox.Read)
+	if err != nil {
+		return Progress{Error: err.Error()}
+	}
+	raw, err := mailbox.ExportEML(m, id()+"@omnimail.local")
+	if err != nil {
+		return Progress{Error: err.Error()}
+	}
+	if s.desktop {
+		done, err := save(ctx, raw)
+		if err != nil {
+			return Progress{Error: "无法导出邮件，请检查保存位置并重试"}
+		}
+		return Progress{Done: done}
+	}
+	result := s.downloadBytes(raw)
+	return Progress{Key: result.Download, Error: result.Error}
 }

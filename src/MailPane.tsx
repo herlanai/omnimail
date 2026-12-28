@@ -1,9 +1,10 @@
-import { useState, useEffect, useRef, useLayoutEffect, type RefObject } from "react"
+import { useCallback, useState, useEffect, useRef, useLayoutEffect, type RefObject } from "react"
 import { Button, IconButton, Input, Surface, Spinner, Avatar } from "@openvibekit/ceraui"
 import {
   ChevronLeft,
   ChevronRight,
   Megaphone,
+  Pin,
   Rss,
   ShieldAlert,
   FilePenLine,
@@ -19,7 +20,10 @@ import { call, getError, readMessage, type Letter, type Message, type Session } 
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
 import { MailDivider, useMailSplit } from "./MailDivider"
-import { Reader } from "./Reader"
+import { Reader, openPreview, previewWindow } from "./Reader"
+import { formattedBody } from "./ReaderBody"
+import { MailContextMenu, type MenuAction, type MenuTarget } from "./MailContextMenu"
+import { exportMessage, messageLetter, type MailAction } from "./mail-actions"
 import { Sender } from "./shared"
 
 export const folders = [
@@ -74,6 +78,12 @@ export function MailPane({
   const [paging, setPaging] = useState(false)
   const [error, setError] = useState("")
   const [filter, setFilter] = useState("")
+  const [menu, setMenu] = useState<MenuTarget>()
+  const closeMenu = useCallback(() => setMenu(undefined), [])
+  const [menuBusy, setMenuBusy] = useState(false)
+  const [changing, setChanging] = useState(false)
+  const [orderVersion, reorder] = useState(0)
+  const appliedOrder = useRef(0)
   const [details, setDetails] = useState<Message>()
   const [version, bump] = useState(0)
   const [notice, setNotice] = useState("")
@@ -88,6 +98,7 @@ export function MailPane({
   const layout = useMailSplit(session.state.prefs.listWidth, saveListWidth)
   const list = useRef<HTMLDivElement>(null)
   const activeRead = useRef(0)
+  const activeMenuAction = useRef(0)
   // The first IMAP refresh can still be in flight when a cached message opens.
   // Only apply its flags to rows that haven't been changed since it started.
   const flagVersion = useRef(0)
@@ -121,6 +132,7 @@ export function MailPane({
     return () => {
       // A late body from a folder we left was never displayed.
       activeRead.current++
+      activeMenuAction.current++
     }
   }, [email, folder, pendingReads])
   function opened(row: Message, message: Message) {
@@ -151,7 +163,8 @@ export function MailPane({
     if (layout.split && details)
       list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" })
   }, [details?.id, layout.split])
-  const [reading, setReading] = useState(false)
+  const [readingId, setReadingId] = useState<string>()
+  const reading = !!readingId
   const appliedCache = useRef(cacheVersion)
   useEffect(() => {
     let current = true
@@ -199,9 +212,11 @@ export function MailPane({
     }
   }, [email, folder, version, pop, local, cachedOnly])
   useEffect(() => {
-    if (appliedCache.current === cacheVersion || loading || syncing || paging || reading) return
+    const orderChanged = appliedOrder.current !== orderVersion
+    if ((!orderChanged && appliedCache.current === cacheVersion) || loading || syncing || paging || reading)
+      return
     const inbox = ["inbox", "promotions", "subscriptions"].includes(folder)
-    if (!outgoing && !inbox && !(pop && folder === "starred")) return
+    if (!orderChanged && !outgoing && !inbox && !(pop && folder === "starred")) return
     // Refresh all loaded pages together. Leave the reader, filter, focus and
     // scroll containers mounted even if the open message leaves the list.
     let active = true
@@ -216,17 +231,31 @@ export function MailPane({
         more = !!page.more && !!page.messages?.length
       } while (more && messages.length < rows.length)
       appliedCache.current = cacheVersion
+      appliedOrder.current = orderVersion
       setRows(withReadFlags(messages, started))
       setMore(more)
       setWarning("")
     }
     void refreshCache().catch(() => {
-      // Keep the last usable snapshot on a transient background read failure.
+      if (active && orderChanged)
+        setNotice(t("请刷新列表查看置顶顺序。", "Refresh the list to see pin changes."))
     })
     return () => {
       active = false
     }
-  }, [cacheVersion, email, folder, outgoing, pop, loading, syncing, paging, reading, rows.length])
+  }, [
+    orderVersion,
+    cacheVersion,
+    email,
+    folder,
+    outgoing,
+    pop,
+    loading,
+    syncing,
+    paging,
+    reading,
+    rows.length,
+  ])
   async function loadMore() {
     setPaging(true)
     setError("")
@@ -247,9 +276,113 @@ export function MailPane({
       .includes(filter.trim().toLowerCase()),
   )
   const position = visible.findIndex((m) => m.id === details?.id)
+  const target = menu && visible.find((row) => row.id === menu.id)
+  useEffect(() => {
+    if (menu && !target) closeMenu()
+  }, [menu, target, closeMenu])
+
+  function openMenu(id: string, row: HTMLButtonElement, x = 0, y = 0) {
+    if (changing || paging || menuBusy) return
+    const keyboard = !x && !y
+    if (keyboard) {
+      const bounds = row.getBoundingClientRect()
+      x = bounds.left + 24
+      y = bounds.top + 24
+    }
+    setMenu({ id, row, keyboard, x, y })
+  }
+
+  async function act(m: Message, action: MailAction) {
+    setChanging(true)
+    try {
+      const { id } = m
+      if (action === "unread") await flags.current.get(id)?.pending
+      await call("mail.action", { email, folder, id, action })
+      if (action === "read" || action === "unread") {
+        setUnread(id, action === "unread")
+      } else if (action === "pin" || action === "unpin") {
+        reorder((v) => v + 1)
+        return
+      } else if (action === "star" || (action === "unstar" && folder !== "starred")) {
+        // Keep a concurrent automatic Seen update independent of this flag.
+        const star = (row: Message) => (row.id === id ? { ...row, starred: action === "star" } : row)
+        setRows((list) => list.map(star))
+        setDetails((current) => current && star(current))
+      } else {
+        const moved = {
+          unstar: t("已取消星标", "Star removed"),
+          promotions: t("已归入广告邮件", "Moved to Promotions"),
+          subscriptions: t("已归入订阅", "Moved to Subscriptions"),
+          inbox: t("已移回收件箱", "Moved back to Inbox"),
+          trash: t("已移入已删除", "Moved to Trash"),
+          junk: t("已移入垃圾邮件", "Moved to Spam"),
+        }
+        setNotice(moved[action])
+        setDetails((current) => (current?.id === id ? undefined : current))
+        setRows((list) => list.filter((row) => row.id !== id))
+        bump((n) => n + 1)
+      }
+      await refreshCounts()
+    } finally {
+      setChanging(false)
+    }
+  }
+
+  async function choose(m: Message, action: MenuAction) {
+    closeMenu()
+    if (menuBusy || changing || paging) return
+    setMenuBusy(true)
+    setError("")
+    setNotice("")
+    if (readingId === m.id) {
+      activeRead.current++
+      setReadingId(undefined)
+    }
+    const token = ++activeMenuAction.current
+    const query = { email, folder, id: m.id }
+    try {
+      if (action === "export") {
+        if (await exportMessage(email, folder, m.id)) setNotice(t("已导出邮件", "Message exported"))
+      } else if (action === "window" && session.state.desktop) {
+        await call("mail.reader", { query, english: en })
+      } else if (
+        action === "window" ||
+        action === "edit" ||
+        action === "reply" ||
+        action === "replyAll" ||
+        action === "forward"
+      ) {
+        // Reserve the browser window during the click, before awaiting the body.
+        const view = action === "window" ? openPreview() : null
+        if (action === "window" && !view)
+          throw new Error(t("请允许打开阅读窗口", "Allow pop-ups to open the reader."))
+        try {
+          const message = details?.id === m.id ? details : await readMessage({ ...query, peek: true })
+          if (token !== activeMenuAction.current || view?.closed) {
+            view?.close()
+            return
+          }
+          if (!message || message.id !== m.id)
+            throw new Error(t("无法读取这封邮件", "Couldn’t read this message."))
+          if (view) {
+            const dark = session.state.prefs.dark
+            previewWindow(message, dark, formattedBody(message.richBody, dark), view)
+          } else if (action !== "window") compose(messageLetter(message, email, action, en))
+        } catch (e) {
+          view?.close()
+          throw e
+        }
+      } else await act(m, action)
+    } catch (e) {
+      if (token === activeMenuAction.current) setError(getError(e))
+    } finally {
+      setMenuBusy(false)
+    }
+  }
+
   async function read(m: Message) {
     const token = ++activeRead.current
-    setReading(true)
+    setReadingId(m.id)
     setError("")
     try {
       const message = await readMessage({ email, folder, id: m.id })
@@ -257,7 +390,7 @@ export function MailPane({
     } catch (e) {
       if (token === activeRead.current) setError(getError(e))
     } finally {
-      if (token === activeRead.current) setReading(false)
+      if (token === activeRead.current) setReadingId(undefined)
     }
   }
   return (
@@ -289,11 +422,11 @@ export function MailPane({
           />
 
           <div className="spacer" />
-          <Sender session={session} disabled={reading || paging} />
+          <Sender session={session} disabled={menuBusy || reading || paging} />
           <IconButton
             aria-label={t("刷新邮箱", "Refresh")}
             title={t("刷新邮箱", "Refresh")}
-            disabled={reading || loading || paging || syncing}
+            disabled={menuBusy || reading || loading || paging || syncing}
             size="sm"
             onClick={() => bump((n) => n + 1)}
           >
@@ -318,7 +451,19 @@ export function MailPane({
                     className={"mail-row" + (m.unread ? " unread" : "")}
                     key={m.id}
                     aria-current={details?.id === m.id || undefined}
-                    disabled={paging}
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.id === m.id}
+                    data-menu-open={menu?.id === m.id || undefined}
+                    disabled={paging || menuBusy}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      openMenu(m.id, e.currentTarget, e.clientX, e.clientY)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return
+                      e.preventDefault()
+                      openMenu(m.id, e.currentTarget)
+                    }}
                     onClick={() => void read(m)}
                   >
                     {!layout.split && (
@@ -330,6 +475,9 @@ export function MailPane({
                           {by ||
                             (outgoing ? t("无收件人", "No recipient") : t("未知发件人", "Unknown sender"))}
                         </strong>
+                        {m.pinned && (
+                          <Pin className="mail-pin" size={14} aria-label={t("已置顶", "Pinned")} />
+                        )}
                         {m.starred && <Star size={14} color="#bb9149" fill="#e8bf76" />}
                         <time>{dateLabel(m.date, en)}</time>
                       </span>
@@ -352,13 +500,26 @@ export function MailPane({
           )}
           {more && (
             <div className="mail-load-more">
-              <Button size="sm" disabled={reading || paging || syncing} onClick={() => void loadMore()}>
+              <Button
+                size="sm"
+                disabled={menuBusy || reading || paging || syncing}
+                onClick={() => void loadMore()}
+              >
                 {paging ? t("正在加载…", "Loading…") : t("加载更多邮件", "Load more messages")}
               </Button>
             </div>
           )}
         </div>
       </section>
+      {menu && target && (
+        <MailContextMenu
+          target={menu}
+          message={target}
+          folder={folder}
+          close={closeMenu}
+          choose={(action) => void choose(target, action)}
+        />
+      )}
       {layout.split && <MailDivider {...layout} />}
       {(details || layout.split) && (
         <section className="reader-panel" aria-label={t("邮件详情", "Message details")}>
@@ -367,14 +528,15 @@ export function MailPane({
             <Reader
               key={details.id}
               m={details}
-              waitForRead={() => flags.current.get(details.id)?.pending}
+              menuBusy={menuBusy}
+              onAction={(action) => act(details, action)}
               session={session}
               folder={folder}
               compose={compose}
               reply={reply}
               back={() => {
                 activeRead.current++
-                setReading(false)
+                setReadingId(undefined)
                 setDetails(undefined)
               }}
               navigation={
@@ -406,27 +568,6 @@ export function MailPane({
                   </>
                 )
               }
-              update={(message, note) => {
-                if (message && message.unread !== details.unread) {
-                  setUnread(message.id, message.unread)
-                  return
-                }
-                // A star request and the automatic Seen update may finish in
-                // either order. Each should update only its own flag.
-                setDetails((current) => {
-                  if (current?.id !== details.id) return current
-                  return message ? { ...current, starred: message.starred } : undefined
-                })
-                if (note) setNotice(note)
-                if (message)
-                  setRows((list) =>
-                    list.map((row) => (row.id === message.id ? { ...row, starred: message.starred } : row)),
-                  )
-                else {
-                  setRows((rows) => rows.filter((row) => row.id !== details.id))
-                  bump((n) => n + 1)
-                }
-              }}
             />
           ) : (
             <div className="reader-placeholder">
@@ -438,10 +579,10 @@ export function MailPane({
           )}
         </section>
       )}
-      {reading && (!layout.split || details) && (
+      {(menuBusy || (reading && (!layout.split || details))) && (
         <div className="reading-status">
           <Spinner />
-          {t("加载正文…", "Loading message…")}
+          {menuBusy ? t("正在处理…", "Working…") : t("加载正文…", "Loading message…")}
         </div>
       )}
     </section>

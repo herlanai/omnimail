@@ -358,8 +358,8 @@ function App() {
       setPending("")
     }
   }
-  function reviewDraft(c: Chat, requested = false) {
-    if (c.saved && c.draft) startLetter({ ...c.draft, id: c.messageId }, requested)
+  function openChatDraft(c: Chat, reviewSend: boolean) {
+    if (c.saved && c.draft) startLetter({ ...c.draft, id: c.messageId }, reviewSend)
   }
   function reset(value = "") {
     if (busy) return
@@ -425,7 +425,7 @@ function App() {
       const result = await call("mail.chat", { email: account.email, text: value, id: chat?.id })
       if (result.chat) {
         saved(result.chat)
-        if (result.reviewSend) reviewDraft(result.chat, true)
+        if (result.reviewSend) openChatDraft(result.chat, true)
       }
     } catch (e) {
       setError(getError(e))
@@ -735,7 +735,7 @@ function App() {
             )}
             {section === "chat" ? (
               <ChatPane
-                {...{ session, pending, saved }}
+                {...{ session, pending }}
                 chat={reply ? null : chat}
                 text={reply ? replyInput : text}
                 setText={reply ? setReplyInput : setText}
@@ -751,7 +751,7 @@ function App() {
                     : undefined
                 }
                 drafts={() => openFolder("drafts")}
-                compose={reviewDraft}
+                compose={openChatDraft}
               />
             ) : section === "compose" ? null : (
               <MailPane

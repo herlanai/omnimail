@@ -215,6 +215,12 @@ func (s *Service) writeWith(ctx context.Context, r WriteInput, send bool, submit
 	}
 	m.Full = true
 	err := s.changeMail(a.Email, []mailbox.Message{m}, remove, func(d *store) {
+		if l.ID != "" && l.ID != m.ID && d.Pins[a.Email][l.ID] {
+			delete(d.Pins[a.Email], l.ID)
+			if !send && m.ID != "" {
+				d.Pins[a.Email][m.ID] = true
+			}
+		}
 		if !send && !r.PreserveSelection {
 			d.Prefs.Email = a.Email
 		}

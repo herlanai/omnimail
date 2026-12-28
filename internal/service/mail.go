@@ -18,6 +18,7 @@ type MailQuery struct {
 	ID     string `json:"id,omitempty"`
 	Offset int    `json:"offset,omitempty"`
 	Cached bool   `json:"cached,omitempty"`
+	Peek   bool   `json:"peek,omitempty"`
 }
 type MailResult struct {
 	Download string            `json:"download,omitempty"`
@@ -69,22 +70,31 @@ func (s *Service) listWith(ctx context.Context, r MailQuery, fetch popFetcher, i
 			}
 		}
 	}
-	for _, m := range d.Messages[a.Email] {
-		if !d.inView(a.Email, r.Folder, m) {
+	// Partition before applying the offset so a pin on a later page appears
+	// on page one, preserving mailbox order inside each group.
+	pins := d.Pins[a.Email]
+	for _, pinned := range []bool{true, false} {
+		if pinned && len(pins) == 0 {
 			continue
 		}
-		if r.Offset > 0 {
-			r.Offset--
-			continue
+		for _, m := range d.Messages[a.Email] {
+			if pins[m.ID] != pinned || !d.inView(a.Email, r.Folder, m) {
+				continue
+			}
+			if r.Offset > 0 {
+				r.Offset--
+				continue
+			}
+			if !a.Local && len(out.Messages) == 50 {
+				out.More = true
+				return out
+			}
+			if source == "inbox" {
+				m.Folder = r.Folder
+			}
+			m.Pinned = pinned
+			out.Messages = append(out.Messages, listSummary(m))
 		}
-		if !a.Local && len(out.Messages) == 50 {
-			out.More = true
-			break
-		}
-		if source == "inbox" {
-			m.Folder = r.Folder
-		}
-		out.Messages = append(out.Messages, listSummary(m))
 	}
 	return out
 }
@@ -99,7 +109,7 @@ func (s *Service) Read(ctx context.Context, r MailQuery) MailResult {
 	if err != nil {
 		return MailResult{Error: err.Error()}
 	}
-	if m.Unread && d.localMail(a) {
+	if !r.Peek && m.Unread && d.localMail(a) {
 		s.write.Lock()
 		defer s.write.Unlock()
 		now := s.read()
