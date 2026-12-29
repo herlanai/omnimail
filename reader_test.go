@@ -257,6 +257,56 @@ func TestReaderReflowKeepsContentAndDataTables(t *testing.T) {
 	}
 }
 
+func TestReaderReflowRemovesNewsletterGutters(t *testing.T) {
+	const source = `<table role="presentation" width="600">` +
+		`<tr><td>&nbsp;</td><td><br></td><td>&zwnj;</td></tr>` +
+		`<tr><td>&#8203;</td><td><h1>Weekly news</h1><p>Read on</p></td>` +
+		`<td><table role="presentation"><tr><td>&nbsp;</td></tr></table></td></tr></table>`
+	fragment := string(readerFragment(ReaderInput{RichBody: source, Reflow: true}))
+	want := `<table role="presentation" class="stack"><tbody><tr><td><h1>Weekly news</h1><p>Read on</p></td></tr></tbody></table>`
+	if fragment != want {
+		t.Errorf("unexpected newsletter layout: %s", fragment)
+	}
+	original := string(readerFragment(ReaderInput{RichBody: source}))
+	if strings.Count(original, "<td>") != 7 || !strings.Contains(original, "width:600px") {
+		t.Errorf("original newsletter layout changed: %s", original)
+	}
+
+	const rows = `<tr><td></td><td>Title</td><td></td></tr><tr><td></td><td>Article</td><td></td></tr>`
+	for _, role := range []string{"", ` role="presentation"`, ` role="table"`} {
+		source := "<table" + role + ">" + rows + "</table>"
+		fragment := string(readerFragment(ReaderInput{RichBody: source, Reflow: true}))
+		if role == ` role="table"` {
+			if !strings.Contains(fragment, rows) || strings.Contains(fragment, "stack") {
+				t.Errorf("semantic table changed: %s", fragment)
+			}
+		} else if !strings.Contains(fragment, `class="stack"`) || !strings.Contains(fragment, `<tr><td>Title</td></tr><tr><td>Article</td></tr>`) {
+			t.Errorf("center column did not expand: %s", fragment)
+		}
+	}
+}
+
+func TestReaderReflowTrimsOnlySharedEmptyGridEdges(t *testing.T) {
+	const source = `<table role="presentation">` +
+		`<tr><td></td><td>&nbsp;</td><td></td><td></td></tr>` +
+		`<tr><td></td><td>Departure</td><td>Arrival</td><td></td></tr>` +
+		`<tr><td></td><td></td><td>12:05</td><td></td></tr></table>`
+	fragment := string(readerFragment(ReaderInput{RichBody: source, Reflow: true}))
+	want := `<table role="presentation"><tbody><tr><td>Departure</td><td>Arrival</td></tr><tr><td></td><td>12:05</td></tr></tbody></table>`
+	if fragment != want {
+		t.Errorf("grid lost alignment or retained gutters: %s", fragment)
+	}
+}
+
+func TestReaderReflowKeepsNonTextCells(t *testing.T) {
+	const source = `<table role="presentation"><tr><td><hr></td><td><img src="` + readerPixel +
+		`"></td><td><table role="table"><tr><td></td></tr></table></td></tr></table>`
+	fragment := string(readerFragment(ReaderInput{RichBody: source, Reflow: true}))
+	if !strings.Contains(fragment, "<hr") || !strings.Contains(fragment, readerPixel) || !strings.Contains(fragment, `<table role="table">`) {
+		t.Errorf("non-text content removed: %s", fragment)
+	}
+}
+
 func TestReaderReflowKeepsRepeatedColumnsAligned(t *testing.T) {
 	source := `<table><tr><td height="150">&nbsp;</td></tr><tr><td>
 	<table role="presentation" bgcolor="#888">

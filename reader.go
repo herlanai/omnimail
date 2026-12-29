@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing/fstest"
 	"time"
+	"unicode"
 
 	"github.com/herlanai/omnigo"
 	brand "github.com/herlanai/omnimail/assets"
@@ -170,7 +171,7 @@ func readerFragment(r ReaderInput) template.HTML {
 	}
 	var out strings.Builder
 	for _, n := range nodes {
-		reflowReaderNode(n, false)
+		reflowReaderNode(n, nil)
 		if err := html.Render(&out, n); err != nil {
 			return ""
 		}
@@ -178,9 +179,9 @@ func readerFragment(r ReaderInput) template.HTML {
 	return template.HTML(out.String())
 }
 
-// Repeated columns (e.g. itinerary labels and times) must stay aligned even
-// in a presentation table. Count direct cells only, not nested data grids.
-func readerStackTable(table *html.Node) bool {
+// Only layout tables may lose spacer cells. Work on direct rows after nested
+// tables have been reflowed so an empty wrapper doesn't count as content.
+func reflowLayoutTable(table *html.Node, visible map[*html.Node]bool) bool {
 	var role string
 	for _, a := range table.Attr {
 		if a.Key == "role" {
@@ -190,7 +191,15 @@ func readerStackTable(table *html.Node) bool {
 	if role == "table" {
 		return false
 	}
-	rows, multi := 0, 0
+	type tableRow struct {
+		node   *html.Node
+		cells  []*html.Node
+		filled bool
+	}
+	var rows []tableRow
+	var spans bool
+	multi, filled, filledMulti := 0, 0, 0
+	width, first, last := 0, -1, -1
 	for group := range table.ChildNodes() {
 		if role == "" && (group.DataAtom == atom.Thead || group.DataAtom == atom.Caption) {
 			return false
@@ -199,61 +208,115 @@ func readerStackTable(table *html.Node) bool {
 			if row.DataAtom != atom.Tr {
 				continue
 			}
-			rows++
-			cells := 0
+			r := tableRow{node: row}
 			for cell := range row.ChildNodes() {
 				if role == "" && cell.DataAtom == atom.Th {
 					return false
 				}
-				if cell.DataAtom == atom.Td || cell.DataAtom == atom.Th {
-					cells++
+				if cell.DataAtom != atom.Td && cell.DataAtom != atom.Th {
+					continue
+				}
+				for _, a := range cell.Attr {
+					if (a.Key == "rowspan" || a.Key == "colspan") && a.Val != "1" {
+						spans = true
+					}
+				}
+				i := len(r.cells)
+				r.cells = append(r.cells, cell)
+				if visible[cell] {
+					r.filled = true
+					if first < 0 || i < first {
+						first = i
+					}
+					last = max(last, i)
 				}
 			}
-			if cells > 1 {
+			if len(rows) == 0 {
+				width = len(r.cells)
+			} else if width != len(r.cells) {
+				width = -1
+			}
+			rows = append(rows, r)
+			if r.filled {
+				filled++
+			}
+			if len(r.cells) > 1 {
 				multi++
-				if multi >= 2 {
-					return false
+				if r.filled {
+					filledMulti++
 				}
 			}
 		}
 	}
-	// Legacy newsletters often use unmarked single-column wrapper tables.
-	if role == "presentation" || multi == 0 || (rows == 1 && table.Parent != nil && table.Parent.DataAtom == atom.Td) {
+	// Legacy newsletters also use unmarked wrappers with empty side gutters.
+	centered := !spans && first > 0 && first == last && last+1 < width
+	layout := role == "presentation" || multi == 0 || centered ||
+		(len(rows) == 1 && table.Parent != nil && table.Parent.DataAtom == atom.Td)
+	if !layout {
+		for n := range table.Descendants() {
+			if n.DataAtom == atom.Table {
+				layout = true
+				break
+			}
+		}
+	}
+	if !layout {
+		return false
+	}
+
+	// Preserve repeated columns, including missing values. Spans shift cell
+	// indices, so never trim individual columns from an aligned spanning grid.
+	aligned := filledMulti >= 2 && first < last
+	if spans {
+		aligned = multi >= 2 && filled >= 2
+	}
+	if !aligned {
+		table.Attr = append(table.Attr, html.Attribute{Key: "class", Val: "stack"})
+	} else if spans || width < 0 {
 		return true
 	}
-	for n := range table.Descendants() {
-		if n.DataAtom == atom.Table {
-			return true
+	for _, r := range rows {
+		if !r.filled {
+			r.node.Parent.RemoveChild(r.node)
+			continue
+		}
+		for i, cell := range r.cells {
+			if (aligned && (i < first || i > last)) || (!aligned && !visible[cell]) {
+				r.node.RemoveChild(cell)
+			}
 		}
 	}
-	return false
+	return true
 }
 
 // Strip presentation attributes only from this copy. Keep semantic tags,
 // text direction, table spans and verified images. Suppress layout spacers
 // without dropping empty cells that define columns in actual data tables.
-func reflowReaderNode(n *html.Node, layout bool) bool {
+func reflowReaderNode(n *html.Node, cells map[*html.Node]bool) bool {
 	if n.Type == html.TextNode {
-		return strings.Trim(n.Data, " \t\r\n\u00a0\u200b\u200c\u200d\u2060\ufeff") != ""
+		return strings.TrimFunc(n.Data, func(r rune) bool {
+			return unicode.IsSpace(r) || strings.ContainsRune("\u200b\u200c\u200d\u2060\ufeff", r)
+		}) != ""
 	}
 	n.Attr = slices.DeleteFunc(n.Attr, func(a html.Attribute) bool {
 		return a.Key == "style" || a.Key == "width" || a.Key == "height"
 	})
 	if n.DataAtom == atom.Table {
-		layout = readerStackTable(n)
-		if layout {
-			n.Attr = append(n.Attr, html.Attribute{Key: "class", Val: "stack"})
+		cells = make(map[*html.Node]bool)
+	}
+	visible := n.DataAtom == atom.Img || n.DataAtom == atom.Hr
+	for child := range n.ChildNodes() {
+		if reflowReaderNode(child, cells) {
+			visible = true
 		}
 	}
-	visible := n.DataAtom == atom.Img || n.DataAtom == atom.Hr || (n.DataAtom == atom.Table && !layout)
-	for child := n.FirstChild; child != nil; {
-		next := child.NextSibling
-		if reflowReaderNode(child, layout) {
-			visible = true
-		} else if layout && (child.DataAtom == atom.Tr || child.DataAtom == atom.Td || child.DataAtom == atom.Th) {
-			n.RemoveChild(child)
+	switch n.DataAtom {
+	case atom.Td, atom.Th:
+		if cells != nil {
+			cells[n] = visible
 		}
-		child = next
+	case atom.Table:
+		return !reflowLayoutTable(n, cells) || visible
 	}
 	return visible
 }

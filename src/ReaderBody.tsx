@@ -21,40 +21,69 @@ export function imageType(data: string) {
   if (/^UklGR.{6}XRUJQ/.test(data)) return "webp"
 }
 
-// Older cached fragments have no role attributes. Inspect only this table's
-// own rows so a real data table inside a newsletter keeps its headings.
-function layoutTable(table: HTMLTableElement) {
-  const role = table.getAttribute("role")?.toLowerCase()
-  if (role === "presentation" || role === "none") return true
-  if (role === "table" || table.caption || table.tHead) return false
-  const rows = Array.from(table.rows)
-  if (rows.some((row) => row.querySelector(":scope > th"))) return false
+function hasContent(cell: HTMLTableCellElement) {
   return (
-    !!table.querySelector("table") ||
-    rows.every((row) => row.cells.length <= 1) ||
-    (rows.length === 1 && !!table.closest("td"))
+    !!cell.querySelector("img, hr, .reader-table") ||
+    /[^\s\u200b-\u200d\u2060\ufeff]/u.test(cell.textContent ?? "")
   )
 }
 
-function reflowTable(table: HTMLTableElement) {
-  const rows = Array.from(table.rows)
-  // Keep related columns aligned, e.g. departure and arrival times below
-  // their respective labels. Stacking those rows would change their meaning.
-  if (rows.filter((row) => row.cells.length > 1).length >= 2) {
-    table.classList.add("reader-columns")
-    return
-  }
-  table.classList.add("reader-stack")
-  for (const row of rows) {
-    for (const cell of Array.from(row.cells)) {
-      if (
-        !/[^\s\u200b-\u200d\u2060\ufeff]/u.test(cell.textContent ?? "") &&
-        !cell.querySelector("img, hr, .reader-table")
-      )
-        cell.remove()
+// Check only the source table's own headers. Nested data tables inside a
+// newsletter still need their own grid, even when their parent is stacked.
+function layoutTable(source: HTMLTableElement, table: HTMLTableElement, reflow: boolean) {
+  const role = source.getAttribute("role")?.toLowerCase()
+  const presentation = role === "presentation" || role === "none"
+  if (role === "table" || (!presentation && (source.caption || source.tHead))) return false
+  const rows = Array.from(source.rows)
+  if (!presentation && rows.some((row) => row.querySelector(":scope > th"))) return false
+  const layout =
+    presentation ||
+    !!source.querySelector("table") ||
+    rows.every((row) => row.cells.length <= 1) ||
+    (rows.length === 1 && !!source.closest("td"))
+  return reflow ? reflowTable(table, layout) : layout
+}
+
+function reflowTable(table: HTMLTableElement, layout: boolean) {
+  // Count occupied columns after rendering nested tables. A spacer row and
+  // two empty gutters must not force newsletter text into a third of the pane.
+  let first = Infinity,
+    last = -1,
+    spans = false
+  const rows = Array.from(table.rows, (row) => {
+    const cells = Array.from(row.cells)
+    const filled = cells.map(hasContent)
+    cells.forEach((cell, i) => {
+      if (cell.colSpan > 1 || cell.rowSpan > 1) spans = true
+      if (filled[i]) {
+        first = Math.min(first, i)
+        last = Math.max(last, i)
+      }
+    })
+    return { row, cells, filled, visible: filled.includes(true) }
+  })
+  const width = rows[0]?.cells.length ?? 0
+  const regular = !spans && rows.every(({ cells }) => cells.length === width)
+  // Legacy newsletters can lack a role. Only infer a wrapper when all
+  // content sits in the same column between two empty margins.
+  if (!layout && !(regular && first === last && first > 0 && last < width - 1)) return false
+
+  // Spans can shift cell indices. Preserve their grid, including blank slots.
+  const aligned = spans
+    ? rows.filter(({ cells }) => cells.length > 1).length >= 2 && rows.filter((r) => r.visible).length >= 2
+    : first < last && rows.filter(({ cells, visible }) => visible && cells.length > 1).length >= 2
+  table.classList.add(aligned ? "reader-columns" : "reader-stack")
+  if (aligned && !regular) return true
+  for (const { row, cells, filled, visible } of rows) {
+    if (!visible) {
+      row.remove()
+      continue
     }
-    if (!row.cells.length) row.remove()
+    cells.forEach((cell, i) => {
+      if (aligned ? i < first || i > last : !filled[i]) cell.remove()
+    })
   }
+  return true
 }
 
 // v0.2.8 stripped the hidden styles but kept the preview text. Only remove
@@ -89,7 +118,7 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
   template.innerHTML = source
   const fragment = document.createDocumentFragment()
   let remaining = 16000
-  function render(parent: ParentNode, into: HTMLElement | DocumentFragment, depth: number, inLayout = false) {
+  function render(parent: ParentNode, into: HTMLElement | DocumentFragment, depth: number) {
     if (depth > 64) return false
     for (const node of parent.childNodes) {
       if (--remaining < 0) return false
@@ -127,17 +156,10 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
         continue
       }
       if (!tags.has(tag)) {
-        if (!render(node, into, depth + 1, inLayout)) return false
+        if (!render(node, into, depth + 1)) return false
         continue
       }
-      const layout = tag === "table" ? layoutTable(node as HTMLTableElement) : inLayout
       const el = document.createElement(tag)
-      if (layout && tag === "table") {
-        el.className = "reader-layout"
-        el.setAttribute("role", "presentation")
-      }
-      if (layout && tag === "tr") el.className = "reader-layout-row"
-      if (layout && (tag === "td" || tag === "th")) el.className = "reader-layout-cell"
       if (node.dir === "rtl" || node.dir === "ltr" || node.dir === "auto") el.dir = node.dir
       if (tag === "td" || tag === "th") {
         for (const attr of ["rowspan", "colspan"]) {
@@ -145,9 +167,17 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
           if (Number.isInteger(n) && n > 1 && n <= 64) el.setAttribute(attr, String(n))
         }
       }
-      if (!render(node, el, depth + 1, layout)) return false
+      if (!render(node, el, depth + 1)) return false
+      const layout = el instanceof HTMLTableElement && layoutTable(node as HTMLTableElement, el, reflow)
+      if (layout) {
+        el.classList.add("reader-layout")
+        el.setAttribute("role", "presentation")
+        for (const row of el.rows) {
+          row.className = "reader-layout-row"
+          for (const cell of row.cells) cell.className = "reader-layout-cell"
+        }
+      }
       if (!reflow) applyReaderStyles(node, el)
-      else if (layout && el instanceof HTMLTableElement) reflowTable(el)
       if (tag === "table" && !layout) {
         const scroller = document.createElement("div")
         scroller.className = "reader-table"

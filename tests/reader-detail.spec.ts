@@ -85,6 +85,90 @@ async function openMessage(page: Page, overrides: Partial<Message> = {}, en = fa
   return { article, remote }
 }
 
+test("newsletter gutters leave the full reading width available in reflow", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1220, height: 890 })
+  const { article } = await openMessage(page, {
+    subject: "A Different Kind of New Year",
+    fromName: "The Sunday Letter",
+    attachments: [],
+    cc: undefined,
+    richBody: `<table role="presentation" style="width:100%;background:#fff">
+      <tr><td>&nbsp;</td><td><br></td><td>&zwnj;</td></tr>
+      <tr><td style="width:5%"></td><td>
+        <table role="presentation"><tr><td>Forwarded this email? Subscribe here for more</td></tr></table>
+        <h1>A Different Kind of New Year</h1>
+        <h3>Join me for a 30-day experiment in creative surrender</h3>
+        <p>Suleika Jaouad</p><p>Dec 28</p>
+        <hr><p>READ IN APP</p>
+      </td><td style="width:5%"><table role="presentation"><tr><td>&nbsp;</td></tr></table></td></tr>
+    </table>
+    <table role="presentation">
+      <tr><td></td><td><h2>Notes for January</h2></td><td></td></tr>
+      <tr><td></td><td><p>Here is our schedule.</p></td><td></td></tr>
+    </table>
+    <table role="presentation">
+      <tr><td></td><td>Morning</td><td>Evening</td><td></td></tr>
+      <tr><td></td><td></td><td>18:00</td><td></td></tr>
+    </table>
+    <table>
+      <tr><td>&nbsp;</td><td><p>See you in January.</p></td><td></td></tr>
+      <tr><td></td><td>Bring a notebook and a pen.</td><td></td></tr>
+    </table>
+    <table role="table"><tr><td></td><td>Room</td><td></td></tr><tr><td></td><td>East</td><td></td></tr></table>`,
+  })
+  const layout = page.getByRole("radiogroup", { name: "邮件排版" })
+  const toggle = async (name: string) => {
+    await page.getByRole("button", { name: "设置", exact: true }).click()
+    await layout.getByRole("radio", { name }).click()
+    await page.keyboard.press("Escape")
+  }
+  await toggle("重新排版")
+  const paper = article.locator(".reader-reflow")
+  await expect(paper).toBeVisible()
+  await page.screenshot({ path: info.outputPath("newsletter-reflow.png"), animations: "disabled" })
+  const checkWidth = async (view: Page) => {
+    const body = view.locator(".reader-reflow")
+    const width = (await body.boundingBox())!.width
+    for (const block of [
+      body.locator("h1"),
+      body.locator("h2"),
+      body.locator("h3"),
+      body.getByText("See you in January."),
+    ]) {
+      expect((await block.boundingBox())!.width).toBeGreaterThan(width * 0.96)
+    }
+    expect((await body.getByText("Morning").boundingBox())!.width).toBeCloseTo(width / 2, 0)
+    expect(await body.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  }
+  await checkWidth(page)
+  await expect(paper.locator("hr")).toHaveCount(1)
+  await expect(paper.locator(".reader-table td")).toHaveCount(6)
+  const times = paper.locator(".reader-columns")
+  await expect(times.locator("td")).toHaveCount(4)
+  expect((await times.getByText("18:00").boundingBox())!.x).toBeCloseTo(
+    (await times.getByText("Evening").boundingBox())!.x,
+  )
+  const popup = page.waitForEvent("popup")
+  await page.getByRole("button", { name: "独立窗口" }).click()
+  const separate = await popup
+  await expect(separate.locator(".reader-reflow h1")).toBeVisible()
+  await checkWidth(separate)
+  await separate.close()
+  await page.setViewportSize({ width: 390, height: 844 })
+  // ResizeObserver switches the reader from split to single-pane asynchronously.
+  await expect(page.locator(".mail-divider")).toHaveCount(0)
+  await expect(paper).toBeVisible()
+  await checkWidth(page)
+  await page.screenshot({ path: info.outputPath("newsletter-reflow-narrow.png"), animations: "disabled" })
+  await page.setViewportSize({ width: 1220, height: 890 })
+  await expect(page.locator(".mail-divider")).toBeVisible()
+  await toggle("保留原版式")
+  await expect(paper).toHaveCount(0)
+  const original = article.locator("table").first()
+  await expect(original.locator(":scope > tbody > tr > td")).toHaveCount(6)
+  await expect(original).toHaveCSS("background-color", "rgb(255, 255, 255)")
+})
+
 test("switch layout on an open message, keep data tables and restore the sender's columns", async ({
   page,
 }, info) => {
@@ -177,6 +261,7 @@ test("switch layout on an open message, keep data tables and restore the sender'
   await page.keyboard.press("Escape")
   await original()
   await page.setViewportSize({ width: 360, height: 820 })
+  await expect(page.locator(".mail-divider")).toHaveCount(0)
   await original()
 })
 
