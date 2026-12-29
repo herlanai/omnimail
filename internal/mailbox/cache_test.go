@@ -96,3 +96,51 @@ func TestListCachedFetchesOnlyMissingBodies(t *testing.T) {
 		t.Fatal("legacy List returned detail content")
 	}
 }
+
+func TestListWithRetainedRechecksOlderInboxMessages(t *testing.T) {
+	ctx := t.Context()
+	bodies := make(chan string, 8)
+	a, user, _ := testIMAP(t, true, true, false, func(ids imap.NumSet, opts *imap.FetchOptions) {
+		if len(opts.BodySection) > 0 {
+			bodies <- ids.String()
+		}
+	})
+	for _, subject := range []string{"filed", "ordinary", "changed"} {
+		seedMessage(t, user, "INBOX", subject)
+	}
+	first, err := ListCached(ctx, a, "inbox", 3, nil)
+	if err != nil || len(first) != 3 || len(bodies) != 1 {
+		t.Fatalf("initial sync: %v (%d items, %d body requests)", err, len(first), len(bodies))
+	}
+	<-bodies
+	changed, ordinary, filed := first[0], first[1], first[2]
+	// Simulate a stale assignment with a matching UID but a different identity.
+	changed.ID = "imap-3-" + strings.Repeat("0", 32)
+	known := map[string]Message{filed.ID: filed, ordinary.ID: ordinary, changed.ID: changed}
+	retained := map[string]bool{filed.ID: true, changed.ID: true}
+	if err := Action(ctx, a, "inbox", filed.ID, "read"); err != nil {
+		t.Fatal(err)
+	}
+	seedMessage(t, user, "INBOX", "latest")
+	rows, cursor, err := ListWithRetained(ctx, a, "inbox", 1, known, retained)
+	if err != nil || len(rows) != 2 || cursor.UID != 4 || rows[0].Subject != "latest" {
+		t.Fatalf("expected latest message plus valid retained row, got %+v, cursor %+v: %v", rows, cursor, err)
+	}
+	if m := rows[1]; m.ID != filed.ID || m.Unread || m.Preview != filed.Preview || m.Full || m.Body != "" {
+		t.Fatalf("retained row lost its cached preview or used stale flags: %+v", m)
+	}
+	if len(bodies) != 1 || <-bodies != "4" {
+		t.Fatal("only the newest message should require a body fetch")
+	}
+
+	// A server-side move removes the original UID even if it remains pinned
+	// to a local folder and its body is still cached.
+	known[rows[0].ID] = rows[0]
+	if err := Action(ctx, a, "inbox", filed.ID, "trash"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err = ListWithRetained(ctx, a, "inbox", 1, known, retained)
+	if err != nil || len(rows) != 1 || rows[0].Subject != "latest" || len(bodies) != 0 {
+		t.Fatalf("deleted or stale assignment survived refresh: %+v, %v (%d body requests)", rows, err, len(bodies))
+	}
+}

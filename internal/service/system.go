@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 
 	"github.com/herlanai/omnimail/internal/compose"
 	"github.com/herlanai/omnimail/internal/mailbox"
@@ -38,6 +38,7 @@ type workspace struct {
 	AccountSet string
 	Contacts   map[string][]compose.Address
 	Categories map[string]map[string]string `json:",omitempty"`
+	Folders    map[string][]MailFolder      `json:",omitempty"`
 	Pins       map[string]map[string]bool   `json:",omitempty"`
 	Chats      []Chat
 	Prefs      Prefs
@@ -136,7 +137,7 @@ func (s *Service) loadAccounts(revision string) error {
 
 func (s *Service) saveWorkspace(next store) error {
 	publish := func(revision string) error {
-		history := workspace{AccountSet: revision, Contacts: next.Contacts, Categories: next.Categories, Pins: next.Pins,
+		history := workspace{AccountSet: revision, Contacts: next.Contacts, Categories: next.Categories, Pins: next.Pins, Folders: next.Folders,
 			Chats: next.Chats, Prefs: next.Prefs, Model: next.Model}
 		tmp, err := os.CreateTemp(s.dir, ".workspace-*")
 		if err != nil {
@@ -155,7 +156,7 @@ func (s *Service) saveWorkspace(next store) error {
 		}
 		return os.Rename(tmp.Name(), filepath.Join(s.dir, "workspace.json"))
 	}
-	if s.accountSet != "" && slices.Equal(next.Accounts, s.data.Accounts) && maps.Equal(next.Servers, s.data.Servers) &&
+	if s.accountSet != "" && reflect.DeepEqual(next.Accounts, s.data.Accounts) && maps.Equal(next.Servers, s.data.Servers) &&
 		maps.Equal(next.CacheIDs, s.data.CacheIDs) && maps.Equal(next.Secrets, s.data.Secrets) {
 		return publish(s.accountSet)
 	}

@@ -76,6 +76,19 @@ const messages = new Map(
     "账号已移除，但未能清除本机邮件缓存": "Account removed, but the local mail cache could not be cleared.",
 
     // Mail folders and reading
+    "文件夹名称应为 1 至 48 个字符": "Use 1 to 48 characters for the folder name.",
+    该文件夹名称已存在: "A folder with this name already exists.",
+    "文件夹不存在，请刷新后重试": "Folder not found. Refresh and try again.",
+    "移动规则不存在，请刷新后重试": "Rule not found. Refresh and try again.",
+    "请输入 1 至 120 个字符的关键词": "Enter a keyword of 1 to 120 characters.",
+    这封邮件缺少有效的发件人或主题: "This message has no valid sender or subject.",
+    "匹配结果已变化，请重新预览": "The matches have changed. Preview them again.",
+    "请输入有效的发件人邮箱地址（最多 320 个字符）":
+      "Enter a valid sender email address of up to 320 characters.",
+    "请输入 1 至 420 个字符的邮件主题": "Enter a subject of 1 to 420 characters.",
+    该移动规则已存在: "This rule already exists.",
+    该规则已保存在其他文件夹: "This rule already applies to another folder.",
+    未找到匹配邮件: "No matching messages.",
     "无法打开此文件夹，请检查网页版邮箱的 IMAP 访问设置":
       "Can’t open this folder. Check IMAP access in your webmail settings.",
     "找不到草稿箱，请检查邮箱的草稿箱文件夹名称":

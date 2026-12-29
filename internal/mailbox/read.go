@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -47,7 +48,7 @@ func lookupUID(id string) (imap.UID, error) {
 
 // List returns the newest messages first. Previews never set the Seen flag.
 func List(ctx context.Context, a Account, key string, limit int) ([]Message, error) {
-	items, _, err := list(ctx, a, key, limit, nil, nil)
+	items, _, err := list(ctx, a, key, limit, nil, nil, nil)
 	return items, err
 }
 
@@ -61,13 +62,19 @@ func ListCached(ctx context.Context, a Account, key string, limit int, known map
 // ListWithCursor returns the INBOX checkpoint from the same EXAMINE as
 // the cached list, including when INBOX is empty.
 func ListWithCursor(ctx context.Context, a Account, key string, limit int, known map[string]Message) ([]Message, InboxCursor, error) {
+	return ListWithRetained(ctx, a, key, limit, known, nil)
+}
+
+// ListWithRetained also revalidates known INBOX messages filed in local
+// folders outside the latest window, without downloading their bodies.
+func ListWithRetained(ctx context.Context, a Account, key string, limit int, known map[string]Message, retained map[string]bool) ([]Message, InboxCursor, error) {
 	if known == nil {
 		known = map[string]Message{} // nil is reserved for the summary-only List.
 	}
-	return list(ctx, a, key, limit, known, nil)
+	return list(ctx, a, key, limit, known, retained, nil)
 }
 
-func list(ctx context.Context, a Account, key string, limit int, known map[string]Message, batch *BodyBatch) ([]Message, InboxCursor, error) {
+func list(ctx context.Context, a Account, key string, limit int, known map[string]Message, retained map[string]bool, batch *BodyBatch) ([]Message, InboxCursor, error) {
 	s, err := connect(ctx, a)
 	if err != nil {
 		return nil, InboxCursor{}, err
@@ -108,7 +115,10 @@ func list(ctx context.Context, a Account, key string, limit int, known map[strin
 		}
 		set = imap.UIDSetNum(ids[max(0, len(ids)-limit):]...)
 	}
-	items, err := s.fetch(f, set, previewBytes, known, batch)
+	if key != "inbox" || n == f.NumMessages {
+		retained = nil
+	}
+	items, err := s.fetch(f, set, previewBytes, known, retained, batch)
 	if err != nil {
 		return nil, InboxCursor{}, err
 	}
@@ -136,7 +146,7 @@ func Read(ctx context.Context, a Account, key, id string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	items, err := s.fetch(f, imap.UIDSetNum(uid), readBytes, nil, nil)
+	items, err := s.fetch(f, imap.UIDSetNum(uid), readBytes, nil, nil, nil)
 	if err != nil {
 		return Message{}, err
 	}
@@ -146,7 +156,7 @@ func Read(ctx context.Context, a Account, key, id string) (Message, error) {
 	return items[0], nil
 }
 
-func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]Message, batch *BodyBatch) ([]Message, error) {
+func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]Message, retained map[string]bool, batch *BodyBatch) ([]Message, error) {
 	full := size != previewBytes
 	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: size}}
 	options := &imap.FetchOptions{
@@ -167,6 +177,12 @@ func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]
 	if len(known) != 0 {
 		if err := s.fetchMissing(f, rows, section, known); err != nil {
 			return nil, err
+		}
+		if len(retained) > 0 {
+			rows, err = s.fetchRetained(f, rows, known, retained)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	slices.SortFunc(rows, func(a, b *imapclient.FetchMessageBuffer) int {
@@ -221,6 +237,37 @@ func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// Only add exact, still-live identities from the same EXAMINE. A reused UID
+// with a different UIDVALIDITY or Message-ID must never inherit a filing.
+func (s *session) fetchRetained(f folder, rows []*imapclient.FetchMessageBuffer, known map[string]Message, retained map[string]bool) ([]*imapclient.FetchMessageBuffer, error) {
+	pending := make(map[imap.UID]string)
+	for id, keep := range retained {
+		if !keep || known[id].Folder != f.key {
+			continue
+		}
+		if uid, err := lookupUID(id); err == nil {
+			pending[uid] = id
+		}
+	}
+	for _, row := range rows {
+		delete(pending, row.UID)
+	}
+	opts := &imap.FetchOptions{UID: true, Flags: true, Envelope: true, InternalDate: true}
+	for batch := range slices.Chunk(slices.Sorted(maps.Keys(pending)), 100) {
+		extra, err := s.Fetch(imap.UIDSetNum(batch...), opts).Collect()
+		if err != nil {
+			return nil, errors.New("读取邮件失败，请刷新后重试")
+		}
+		for _, row := range extra {
+			if row.Envelope != nil && pending[row.UID] == s.id(f, row.UID, row.Envelope.MessageID) {
+				rows = append(rows, row)
+				delete(pending, row.UID)
+			}
+		}
+	}
+	return rows, nil
 }
 
 // Fetch only cache misses, in a single UID-based request. Sequence numbers

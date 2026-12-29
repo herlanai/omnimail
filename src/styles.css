@@ -214,6 +214,7 @@ button.ce-button.new-chat {
 }
 .sidebar-scroll .ce-scroll-viewport {
   scroll-padding: 12px 0;
+  outline: none;
 }
 /* Keep the pointer target in the sidebar gutter, away from row actions. */
 .sidebar-scroll .ce-scroll-rail[data-axis="y"] {
@@ -967,6 +968,17 @@ dd b {
   z-index: 5;
   width: max-content;
   max-width: 90%;
+}
+
+/* Keep message controls usable while a folder or mail update is visible. */
+main:has(.mail-pane) > .notice {
+  top: auto;
+  bottom: 20px;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+main:has(.mail-pane) > .notice button {
+  pointer-events: auto;
 }
 
 /* Mail folders */

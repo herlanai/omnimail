@@ -50,7 +50,7 @@ func newSync(d store, email string) *inboxSync {
 }
 
 func (r *inboxSync) consider(d store, m mailbox.Message) {
-	if m.Unread && d.inView(r.update.Email, "inbox", m) {
+	if m.Unread && d.inView(r.update.Email, "inbox", m) && d.arrivalFolder(r.update.Email, m) == "" {
 		r.candidates = append(r.candidates, listSummary(m))
 	}
 }

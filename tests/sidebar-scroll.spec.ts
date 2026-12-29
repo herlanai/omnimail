@@ -14,6 +14,9 @@ test("sidebar scrolls by wheel and thumb without shifting navigation, then hides
   const hidden = () => expect(rail).toHaveCSS("opacity", "0", { timeout: 2500 })
 
   await expect(rail).toHaveAttribute("data-overflow")
+  await view.focus()
+  await expect(view).toBeFocused()
+  await expect(view).toHaveCSS("outline-style", "none")
   await view.hover()
   await hidden()
   const width = await navWidth()
@@ -40,6 +43,7 @@ test("sidebar scrolls by wheel and thumb without shifting navigation, then hides
   await page.mouse.down()
   await page.mouse.move(x, initialY + box.height / 2 - 3, { steps: 8 })
   await page.mouse.up()
+  await expect(view).toHaveCSS("outline-style", "none")
   await expect.poll(scrollTop).toBe(0)
   await view.hover()
   await hidden()

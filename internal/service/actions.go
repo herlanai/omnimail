@@ -18,9 +18,10 @@ type ActionInput struct {
 }
 
 const (
-	staleMessage   = "这封邮件已变更或不属于当前邮箱，请刷新列表后重试"
-	invalidAction  = "当前文件夹不支持此操作"
-	actionCanceled = "操作已取消，请刷新后重试"
+	staleMessage    = "这封邮件已变更或不属于当前邮箱，请刷新列表后重试"
+	invalidAction   = "当前文件夹不支持此操作"
+	actionCanceled  = "操作已取消，请刷新后重试"
+	actionSaveError = "邮箱操作已完成，但本地记录保存失败，请勿重复提交"
 )
 
 // Feo-style local views. Newsletter senders alone are not a signal for ads,
@@ -29,8 +30,7 @@ var offerSubject = regexp.MustCompile(`(?i)限时(?:优惠|折扣|促销)|优惠
 var digestSubject = regexp.MustCompile(`(?i)\b(?:newsletter|weekly digest|daily digest)\b|每周简报|每日简报|订阅周刊`)
 
 func (d store) inboxCategory(email string, m mailbox.Message) string {
-	switch override := d.Categories[email][m.ID]; override {
-	case "inbox", "promotions", "subscriptions":
+	if override := d.Categories[email][m.ID]; d.sourceFolder(email, override) == "inbox" {
 		return override
 	}
 	subject := strings.ToLower(strings.TrimSpace(m.Subject))
@@ -78,10 +78,10 @@ func (d store) inView(email, view string, m mailbox.Message) bool {
 			return m.Folder == "starred" && m.Starred
 		}
 		return m.Starred && m.Folder != "trash" && m.Folder != "junk"
-	case "inbox", "promotions", "subscriptions":
-		return m.Folder == "inbox" && d.inboxCategory(email, m) == view
+	case "sent", "drafts", "junk", "trash":
+		return m.Folder == view
 	default:
-		return m.Folder == view && physicalFolder(view) != ""
+		return m.Folder == "inbox" && d.inboxCategory(email, m) == view
 	}
 }
 
@@ -114,20 +114,36 @@ func (s *Service) Action(ctx context.Context, r ActionInput) Status {
 
 // Queue read/unread in arrival order, including a manual unread immediately
 // after opening mail. Other messages never wait for this IMAP session.
-func (s *Service) queueReadFlag(ctx context.Context, account, message string) func() {
-	key := [2]string{account, message}
+func (s *Service) queueReadFlag(ctx context.Context, account string, messages ...string) func() {
 	done := make(chan struct{})
+	// Reserve the whole selection before waiting. Overlapping batches cannot
+	// wait on each other, and a later manual unread stays behind the batch.
+	var pending []chan struct{}
+	s.mu.Lock()
+	for _, message := range messages {
+		key := [2]string{account, message}
+		if previous, ok := s.readFlags.Swap(key, done); ok && previous != done {
+			pending = append(pending, previous.(chan struct{}))
+		}
+	}
+	s.mu.Unlock()
 	release := func() {
 		close(done)
-		s.readFlags.CompareAndDelete(key, done)
+		for _, message := range messages {
+			s.readFlags.CompareAndDelete([2]string{account, message}, done)
+		}
 	}
-	if previous, ok := s.readFlags.Swap(key, done); ok {
-		prev := previous.(chan struct{})
+	for i, prev := range pending {
 		select {
 		case <-prev:
 		case <-ctx.Done():
-			// Cancel this waiter without letting the next one overtake prev.
-			go func() { <-prev; release() }()
+			// Cancellation must not let the next waiter overtake an earlier write.
+			go func() {
+				for _, ch := range pending[i:] {
+					<-ch
+				}
+				release()
+			}()
 			return nil
 		}
 	}
@@ -143,8 +159,7 @@ func (s *Service) actionFrom(ctx context.Context, d store, r ActionInput, apply 
 	if ctx.Err() != nil {
 		return Status{actionCanceled}
 	}
-	source := physicalFolder(r.Folder)
-	if r.ID == "" || len(r.ID) > 256 || source == "" {
+	if r.ID == "" || len(r.ID) > 256 {
 		return Status{staleMessage}
 	}
 	a, ok := d.account(r.Email)
@@ -171,6 +186,10 @@ func (s *Service) actionFrom(ctx context.Context, d store, r ActionInput, apply 
 		return Status{actionCanceled}
 	}
 	d = now
+	source := d.sourceFolder(a.Email, r.Folder)
+	if source == "" {
+		return Status{staleMessage}
+	}
 	localCategory := false
 	switch r.Action {
 	case "promotions", "subscriptions":
@@ -213,7 +232,7 @@ func (s *Service) actionFrom(ctx context.Context, d store, r ActionInput, apply 
 	}
 
 	index := d.localIndex(a.Email, r.Folder, r.ID)
-	if local && index < 0 {
+	if (local || strings.HasPrefix(r.Folder, "custom-")) && index < 0 {
 		return Status{staleMessage}
 	}
 	moving := !localCategory && (r.Action == "junk" || r.Action == "trash" || r.Action == "inbox")
@@ -299,7 +318,7 @@ func (s *Service) actionFrom(ctx context.Context, d store, r ActionInput, apply 
 	}
 	if err := s.changeMail(a.Email, put, remove, change); err != nil {
 		if !local && !localCategory {
-			return Status{"邮箱操作已完成，但本地记录保存失败，请勿重复提交"}
+			return Status{actionSaveError}
 		}
 		return Status{diskError}
 	}

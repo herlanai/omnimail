@@ -45,7 +45,7 @@ func (s *Service) listWith(ctx context.Context, r MailQuery, fetch popFetcher, i
 	if !ok {
 		return MailResult{Error: missingAccount}
 	}
-	source := physicalFolder(r.Folder)
+	source := d.sourceFolder(a.Email, r.Folder)
 	if source == "" || r.Offset < 0 {
 		return MailResult{Error: invalidAction}
 	}
@@ -63,6 +63,10 @@ func (s *Service) listWith(ctx context.Context, r MailQuery, fetch popFetcher, i
 			return MailResult{Error: missingAccount}
 		}
 		d = current
+		// Folder management and background sync run independently.
+		if d.sourceFolder(a.Email, r.Folder) != source {
+			return MailResult{Error: invalidAction}
+		}
 		if err != nil {
 			if len(d.Messages[a.Email]) == 0 || err.Error() == appPasswordRequired || err.Error() == diskError {
 				return MailResult{Error: err.Error()}
@@ -138,7 +142,7 @@ func (s *Service) readWith(ctx context.Context, r MailQuery, read imapReader) Ma
 		}
 		m.Unread = false
 	}
-	if physicalFolder(r.Folder) == "inbox" {
+	if d.sourceFolder(a.Email, r.Folder) == "inbox" {
 		m.Folder = r.Folder
 	}
 	// A cold IMAP read has already stored the complete MIME message. Match

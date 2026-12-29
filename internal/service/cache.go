@@ -233,8 +233,9 @@ func (s *Service) commitMail(email string, put []mailbox.Message, remove []strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.data
+	routed := s.data.routeArrivals(email, put)
 	var publish func() error
-	if change != nil {
+	if change != nil || len(routed) > 0 {
 		data, err := json.Marshal(s.data)
 		if err != nil {
 			return err
@@ -248,6 +249,9 @@ func (s *Service) commitMail(email string, put []mailbox.Message, remove []strin
 	}
 	next.Messages = maps.Clone(s.data.Messages)
 	next.revision = maps.Clone(s.data.revision)
+	for key, folder := range routed {
+		next.classify(email, key, folder)
+	}
 	if change != nil {
 		change(&next)
 	}
@@ -261,7 +265,7 @@ func (s *Service) commitMail(email string, put []mailbox.Message, remove []strin
 		}
 		defer db.Close()
 		if inbox != nil {
-			err = db.ApplyInbox(put, remove, inbox.source, inbox.advance)
+			err = db.ApplyInbox(put, remove, inbox.source, inbox.advance, publish)
 		} else {
 			err = db.ApplyWith(put, remove, publish)
 		}

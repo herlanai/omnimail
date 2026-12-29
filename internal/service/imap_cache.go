@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 
 	"github.com/herlanai/omnimail/internal/mailbox"
@@ -12,6 +13,23 @@ const imapOffline = "IMAP 同步失败，正在显示本机邮件"
 
 type imapLister func(context.Context, mailbox.Account, string, int, map[string]mailbox.Message) ([]mailbox.Message, error)
 type imapReader func(context.Context, mailbox.Account, string, string) (mailbox.Message, error)
+
+func (d store) retainedInbox(email string, known map[string]mailbox.Message) map[string]bool {
+	if len(d.Folders[email]) == 0 {
+		return nil
+	}
+	folders := make(map[string]bool, len(d.Folders[email]))
+	for _, folder := range d.Folders[email] {
+		folders[folder.ID] = true
+	}
+	retained := make(map[string]bool)
+	for id := range known {
+		if folders[d.Categories[email][id]] {
+			retained[id] = true
+		}
+	}
+	return retained
+}
 
 // The server owns each bounded IMAP folder window. Only a successful list
 // can evict stale UIDs. Folder keys are part of the account-scoped ID, even
@@ -28,13 +46,15 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 		}
 	}
 	limit := 50
+	var retained map[string]bool
 	if source == "inbox" {
 		limit = 100
+		retained = d.retainedInbox(email, known)
 	}
 	var fresh []mailbox.Message
 	var batch *mailbox.BodyBatch
 	if list == nil {
-		fresh, sync.cursor, batch, err = mailbox.ListForReading(ctx, server, source, limit, known)
+		fresh, sync.cursor, batch, err = mailbox.ListForReadingWithRetained(ctx, server, source, limit, known, retained)
 		defer func() {
 			if batch != nil {
 				batch.Close()
@@ -55,8 +75,10 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// A newer operation (move, draft edit or another refresh) wins.
-	if d.revision[email] != now.revision[email] {
+	// Moving into or out of a local folder changes the set to validate
+	// without touching the cache revision. Never evict a newly filed row
+	// using a fetch that did not request it.
+	if d.revision[email] != now.revision[email] || source == "inbox" && !maps.Equal(retained, now.retainedInbox(email, known)) {
 		sync.stale = true
 		return nil
 	}
@@ -102,7 +124,7 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 // A previous sanitizer may have discarded styles that cannot be recovered from
 // SQLite. Only an explicit reload of an existing IMAP message may fetch them.
 func (s *Service) reloadRichBody(ctx context.Context, d store, a Account, q MailQuery, read imapReader) (mailbox.Message, error) {
-	email, source := a.Email, physicalFolder(q.Folder)
+	email, source := a.Email, d.sourceFolder(a.Email, q.Folder)
 	server, ok := d.Servers[email]
 	if q.Cached || a.Local || !ok || protocol(server) != "imap" {
 		return mailbox.Message{}, errors.New(invalidAction)
@@ -171,7 +193,7 @@ func (s *Service) reloadRichBody(ctx context.Context, d store, a Account, q Mail
 // A cache hit does not need credentials, a network connection, or the lock
 // used by SMTP and other network writes. Both reader windows use this path.
 func (s *Service) message(ctx context.Context, d store, a Account, q MailQuery, read imapReader) (mailbox.Message, error) {
-	source := physicalFolder(q.Folder)
+	source := d.sourceFolder(a.Email, q.Folder)
 	if source == "" || q.ID == "" {
 		return mailbox.Message{}, errors.New(staleMessage)
 	}
@@ -205,7 +227,7 @@ func (s *Service) message(ctx context.Context, d store, a Account, q MailQuery, 
 			return m, err
 		}
 	}
-	if q.Cached {
+	if q.Cached || i < 0 && d.folderIndex(a.Email, q.Folder) >= 0 {
 		return mailbox.Message{}, errors.New(staleMessage)
 	}
 	if d.localMail(a) {

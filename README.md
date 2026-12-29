@@ -87,6 +87,18 @@ You can also pass flags directly. Use `--body-file -` for plain text on stdin or
 
 Right-click a message or focus its row and press Shift + F10 to reply, reply all, forward, flag, move, or open it in a separate window. Opening the menu preserves unread status. Pins stay on this device. Flags use the same setting as stars. **Export message** creates an `.eml` copy from the available body and attachments. It omits the original transport headers.
 
+Click **+** next to **Mail** to create a folder. Drag a custom folder anywhere below Inbox, or focus it and press Option + Up or Down. Each account remembers its own folder order.
+
+In Inbox, Subscriptions, Promotions or a custom folder, right-click a message or open **More actions** in the reader and choose **Move to folder…**. Move one message or preview all synced messages in the current folder that match the sender address, subject or a keyword. Subject matching ignores reply and forward prefixes. Keywords match subjects and message previews.
+
+Right-click a custom folder, click **…** beside it or focus it and press Shift + F10 to open the menu.
+
+- **Edit folder** lets you rename it. **Delete folder** asks for confirmation and returns its messages to Inbox.
+- **Mark all as read** covers all synced unread messages in that folder, including other pages and messages hidden by a search. IMAP syncs read status with the server. POP3 updates it locally.
+- **Manage rules** lets you add, edit and remove rules for the sender, subject or a keyword. You can also save a rule by selecting **Apply to new mail** when moving messages. If several folders match an incoming message, the first matching folder in the sidebar wins. Rule changes leave existing messages in place.
+
+Custom folders, their order and their rules are local to each account on this device. Filing messages leaves them in place on the server.
+
 Open **AI assistant** in the reading toolbar to draft a reply, summarize the message or extract action items. You can give the assistant instructions such as “Ask if we can meet at 2 pm instead.” Preview the reply and choose **Open in editor** to edit it above the quoted original. OmniMail fills in the recipient and subject locally.
 
 Choose **Summary → Summarize** to display a collapsible summary between the sender details and the message body. The reader brings it into view automatically. You can copy it or return to **Summary** to regenerate it. The window remembers the 50 most recent summaries until you close it. They stay separate from the original message, replies and forwards.
@@ -99,7 +111,7 @@ Opening a message clears its unread dot and updates the folder count. List previ
 
 - **More actions → Use this message…** lets you draft a reply in chat, reuse the message as a template, or copy its body.
 - **More actions** also lets you move a message to Spam or Trash and restore it to the Inbox. IMAP syncs these moves, read status, and stars. POP3 keeps them on this Mac.
-- OmniMail sorts **Promotions** and **Subscriptions** locally by sender and subject. Changing a category affects only that message. It leaves the message on the server and keeps your subscription unchanged.
+- OmniMail sorts **Promotions** and **Subscriptions** locally by sender and subject. The **Move to Promotions** and **Move to Subscriptions** shortcuts affect one message at a time and leave your subscriptions and server folders unchanged.
 
 In [split view](docs/en/mail-split.png), select a message on the left to read it on the right. Drag the divider or focus it and use the arrow keys to resize the list. Double-click to reset its width. The toolbar stays in place as the message scrolls. Narrow windows show one pane at a time.
 
@@ -113,7 +125,7 @@ If an older IMAP message is missing styles, switch to **Original** and choose **
 
 Click a macOS notification to open the message in a separate reader, or click the in-app alert to read it in the main window. A grouped alert opens the newest message in that group. Your draft and its sending account stay intact. macOS may ask for permission the first time a notification is due. Notifications can show the account address, sender and subject. Turn off **Settings → Mail accounts → Desktop notifications for new mail** to keep syncing without system alerts.
 
-**Offline mail.** Open a folder to see cached messages while it refreshes. IMAP checks the latest 100 messages for Inbox and its categories and 50 for other folders. It updates flags and downloads previews for new IDs. Small messages can be cached in full with their preview. After syncing, OmniMail reuses the read-only connection to fetch missing bodies among the newest eight messages, up to 256 KiB each and 1 MiB per batch. This leaves unread flags unchanged. Opening another uncached message downloads up to 16 MiB of raw mail. The reader shows the subject and preview immediately. Cached attachments totaling over 128 KiB load after the body. Previously downloaded bodies and attachments remain available offline within this window. A failed sync keeps the previous cache. Lists page through 50 items at a time and search covers loaded items.
+**Offline mail.** Open a folder to see cached messages while it refreshes. IMAP checks the latest 100 Inbox messages and 50 for each other server folder. It also checks older messages in custom folders and keeps them as long as they remain in the server Inbox. It updates flags and downloads previews for new IDs. Small messages can be cached in full with their preview. After syncing, OmniMail reuses the read-only connection to fetch missing bodies among the newest eight messages, up to 256 KiB each and 1 MiB per batch. This leaves unread flags unchanged. Opening another uncached message downloads up to 16 MiB of raw mail. The reader shows the subject and preview immediately. Cached attachments totaling over 128 KiB load after the body. Previously downloaded bodies and attachments remain available offline within this window. A failed sync keeps the previous cache. Lists page through 50 items at a time and search covers loaded items.
 
 ## Connect your mailbox
 
@@ -151,7 +163,7 @@ Chat uses local English and Chinese rules and templates by default, with no API 
 
 The text itself may contain email addresses, quotes, or links. The model returns text and has no direct access to your mailbox.
 
-The desktop app keeps all mailbox configurations in `~/Library/Application Support/OmniMail/system.sqlite`. GORM stores messages, attachments and sync checkpoints in one SQLite file per account under `mail/`. Switching between POP3 and IMAP keeps the same file and preserves local POP3 drafts separately. Preferences, contacts, categories and conversation history including chat draft text remain in `workspace.json`. Lists use summaries. Message bodies and attachment BLOBs are loaded on demand. Account databases and the workspace use file permissions `0600`. Local storage is not encrypted by the app. On upgrade, existing local mail, drafts and POP3 files are imported automatically. Removing a connected account removes its local mail database. The system keychain holds mailbox passwords, authorization codes, and model API keys.
+The desktop app keeps all mailbox configurations in `~/Library/Application Support/OmniMail/system.sqlite`. GORM stores messages, attachments and sync checkpoints in one SQLite file per account under `mail/`. Switching between POP3 and IMAP keeps the same file and preserves local POP3 drafts separately. Preferences, contacts, categories, custom folders, automatic rules and conversation history including chat draft text remain in `workspace.json`. Lists use summaries. Message bodies and attachment BLOBs are loaded on demand. Account databases and the workspace use file permissions `0600`. Local storage is not encrypted by the app. On upgrade, existing local mail, drafts and POP3 files are imported automatically. Removing a connected account removes its local mail database. The system keychain holds mailbox passwords, authorization codes, and model API keys.
 
 The browser preview uses a separate `Preview` directory and keychain service. It is intended for local development and has no multi-user authentication. Set `OMNIMAIL_DATA_DIR` to override the data directory.
 

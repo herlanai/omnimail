@@ -1,0 +1,55 @@
+/* Shared CeraUI menu for the folder list, message list and reader. */
+.ce-popup.ce-panel.mail-menu {
+  min-width: min(216px, 100vw - 16px);
+  padding: 7px;
+  border-radius: calc(var(--ce-radius) + 2px);
+  background-color: var(--ce-porcelain);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ce-line) transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+.mail-context {
+  --ce-slide: 0 2px;
+}
+.mail-menu.ce-popup button.menu-option {
+  padding: 8px 11px;
+  gap: 10px;
+  border-radius: calc(var(--ce-radius) - 5px);
+  line-height: 1.4;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: start;
+}
+.mail-menu .menu-option span {
+  flex: 1;
+  min-width: 0;
+}
+.mail-menu .menu-option svg {
+  color: var(--ce-muted);
+}
+.mail-menu .menu-option[data-destructive],
+.mail-menu .menu-option[data-destructive] svg {
+  color: var(--ce-error);
+}
+.mail-menu .menu-option small {
+  margin-inline-start: 12px;
+  color: var(--ce-muted);
+  font-size: 12px;
+  font-weight: 450;
+}
+.mail-menu hr {
+  margin: 5px 10px;
+}
+/* Arrow navigation can move focus away from a stationary pointer. */
+.ce-popup.mail-menu[role="menu"] button:hover:not(:focus) {
+  background: transparent;
+  box-shadow: none;
+}
+@media (max-height: 600px) {
+  .mail-menu.ce-popup button.menu-option {
+    padding-block: 7px;
+  }
+}

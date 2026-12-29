@@ -28,6 +28,7 @@ type Account struct {
 	Unread         int              `json:"unread"`
 	Drafts         int              `json:"drafts"`
 	UnreadByFolder FolderUnread     `json:"unreadByFolder,omitzero"`
+	Folders        []MailFolder     `json:"folders,omitempty"`
 }
 
 type FolderUnread struct {
@@ -98,6 +99,7 @@ type store struct {
 	// Local Inbox category overrides, keyed first by owner and then by the
 	// exact message ID. Older workspaces start with no overrides.
 	Categories map[string]map[string]string `json:",omitempty"`
+	Folders    map[string][]MailFolder      `json:",omitempty"`
 	Pins       map[string]map[string]bool   `json:",omitempty"`
 	Chats      []Chat
 	Prefs      Prefs
@@ -223,6 +225,11 @@ func (d store) visibleAccounts() []Account {
 func (d store) countMessages(a *Account) {
 	var unread, drafts int
 	var folders FolderUnread
+	a.Folders = slices.Clone(d.Folders[a.Email])
+	for i := range a.Folders {
+		a.Folders[i].Unread = 0
+		a.Folders[i].Rules = slices.Clone(a.Folders[i].Rules)
+	}
 	for _, m := range d.Messages[a.Email] {
 		if m.Folder == "drafts" {
 			drafts++
@@ -236,13 +243,17 @@ func (d store) countMessages(a *Account) {
 		}
 		switch m.Folder {
 		case "inbox":
-			switch d.inboxCategory(a.Email, m) {
+			switch view := d.inboxCategory(a.Email, m); view {
 			case "inbox":
 				unread++
 			case "subscriptions":
 				folders.Subscriptions++
 			case "promotions":
 				folders.Promotions++
+			default:
+				if i := d.folderIndex(a.Email, view); i >= 0 {
+					a.Folders[i].Unread++
+				}
 			}
 		case "sent":
 			folders.Sent++

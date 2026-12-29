@@ -98,6 +98,28 @@ func TestListForReadingColdAndWarm(t *testing.T) {
 	}
 }
 
+func TestReadingBatchSkipsOlderRetainedMessages(t *testing.T) {
+	ctx := t.Context()
+	a, u, _ := testServer(t, true)
+	appendSized(t, u, 1, previewBytes+2000, imap.FlagFlagged)
+	older := onlyMessage(t, a, "inbox")
+	appendSized(t, u, 2, previewBytes+2000)
+	known := map[string]Message{older.ID: older}
+	retained := map[string]bool{older.ID: true}
+	rows, cursor, batch, err := ListForReadingWithRetained(ctx, a, "inbox", 1, known, retained)
+	defer batch.Close()
+	if err != nil || len(rows) != 2 || cursor.UID != 2 || rows[1].ID != older.ID || !rows[1].Starred || rows[1].Preview != older.Preview {
+		t.Fatalf("lost an older filed message or changed the checkpoint: %+v, %v", cursor, err)
+	}
+	if batch == nil || !slices.Equal(batch.IDs(), []string{rows[0].ID}) {
+		t.Fatal("warmup must include only the recent unread body")
+	}
+	full, err := batch.Fetch(ctx)
+	if err != nil || len(full) != 1 || full[0].ID != rows[0].ID || !full[0].Full || !full[0].Unread {
+		t.Fatalf("body warmup failed after the retained UID check: %v", err)
+	}
+}
+
 func TestBodyBatchBudgetAndValidation(t *testing.T) {
 	a, u, _ := testIMAP(t, true, false, false, func(_ imap.NumSet, opts *imap.FetchOptions) {
 		for _, part := range opts.BodySection {
@@ -175,7 +197,7 @@ func TestBodyBatchRejectsStaleIdentityAndSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := folder{key: "inbox", name: "INBOX", SelectData: &imap.SelectData{UIDValidity: 42}}
-	rows, err := s.fetch(f, imap.SeqSetNum(1, 2, 3), previewBytes, map[string]Message{}, b)
+	rows, err := s.fetch(f, imap.SeqSetNum(1, 2, 3), previewBytes, map[string]Message{}, nil, b)
 	if err != nil || len(rows) != 3 {
 		t.Fatal(err)
 	}

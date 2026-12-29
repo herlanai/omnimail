@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -53,7 +54,7 @@ func TestStateUnreadByFolder(t *testing.T) {
 		if a := got[1]; a.Unread != 0 || a.Drafts != 0 || a.UnreadByFolder != (FolderUnread{Subscriptions: 1, Starred: 1}) {
 			t.Fatalf("IMAP counts crossed accounts or counted stars twice: %+v", a)
 		}
-		if !slices.Equal(accounts, s.read().Accounts) || revision != s.accountSet {
+		if !reflect.DeepEqual(accounts, s.read().Accounts) || revision != s.accountSet {
 			t.Fatal("view counts changed the stored account configuration")
 		}
 	}
@@ -69,6 +70,21 @@ func TestStateUnreadByFolder(t *testing.T) {
 	action(t, s, popAddress, "inbox", "shared", "promotions")
 	want.Promotions++
 	s = openDemo(t, s.dir)
+	check(1, want)
+	custom := createMailFolder(t, s, popAddress, "Customers")
+	move := MoveInput{Email: popAddress, Folder: "promotions", ID: "shared", Destination: custom, Kind: "single"}
+	if got := s.Move(t.Context(), move); got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	want.Promotions--
+	check(1, want) // The same local star is still unread in the starred view.
+	if got := s.State(t.Context(), struct{}{}).Accounts[0].Folders; len(got) != 1 || got[0].Unread != 1 {
+		t.Fatalf("custom folder unread count: %+v", got)
+	}
+	if got := s.ReadFolder(t.Context(), ReadFolderInput{popAddress, custom}); got.Error != "" || got.Count != 1 {
+		t.Fatalf("mark custom folder read: %+v", got)
+	}
+	want.Starred = 0
 	check(1, want)
 }
 

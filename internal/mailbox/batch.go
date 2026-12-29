@@ -30,6 +30,12 @@ type BodyBatch struct {
 // ListForReading returns the usual cached list and cursor without waiting for
 // full bodies. The optional batch includes older cache hits that lack a body.
 func ListForReading(ctx context.Context, a Account, key string, limit int, known map[string]Message) ([]Message, InboxCursor, *BodyBatch, error) {
+	return ListForReadingWithRetained(ctx, a, key, limit, known, nil)
+}
+
+// ListForReadingWithRetained validates older locally filed messages in the same
+// read-only session. Only recent messages are eligible for body warmup.
+func ListForReadingWithRetained(ctx context.Context, a Account, key string, limit int, known map[string]Message, retained map[string]bool) ([]Message, InboxCursor, *BodyBatch, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, InboxCursor{}, nil, err
 	}
@@ -41,7 +47,7 @@ func ListForReading(ctx context.Context, a Account, key string, limit int, known
 	held, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, cancel)
 	b := &BodyBatch{cancel: cancel, sizes: make(map[string]int64)}
-	items, cursor, err := list(held, a, key, limit, known, b)
+	items, cursor, err := list(held, a, key, limit, known, retained, b)
 	stop()
 	if ctx.Err() != nil {
 		b.Close()
@@ -87,7 +93,7 @@ func (b *BodyBatch) Fetch(ctx context.Context) ([]Message, error) {
 	}
 	stop := context.AfterFunc(ctx, b.cancel)
 	defer stop()
-	items, err := s.fetch(b.folder, b.uids, batchMessageBytes, nil, b)
+	items, err := s.fetch(b.folder, b.uids, batchMessageBytes, nil, nil, b)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

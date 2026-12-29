@@ -23,6 +23,7 @@ import {
   Search,
   Settings as Gear,
   CircleCheck,
+  Info,
   Sun,
   Trash2,
   X,
@@ -42,7 +43,9 @@ import { Settings } from "../Settings"
 import { ChatPane } from "../ChatPane"
 import type { ComposerSnapshot } from "../ComposePane"
 import { draftReply, type ReplyThread } from "../ReplyChat"
-import { MailPane, folders, type Folder, type PendingRead } from "../MailPane"
+import { MailPane, type PendingRead } from "../MailPane"
+import { FolderNavigation } from "../FolderNavigation"
+import { folderCount, folderName, isCustomFolder, type Folder } from "../folders"
 import { useReaderSummaries } from "../ReaderAI"
 import { MailUpdates } from "../MailUpdates"
 import { SendStatus, useOutbox, type Delivery } from "../Outbox"
@@ -60,14 +63,15 @@ const glazes = [
   ["lilac", "丁香", "Lilac"],
 ] as const
 
-function folderCount(account: Account, folder: Folder) {
-  if (folder === "drafts") return account.drafts
-  if (folder === "inbox") return account.unread
-  return account.unreadByFolder?.[folder] ?? 0
-}
-
 function afterReading(account: Account, folder: Folder): Account {
   if (folder === "drafts") return account
+  if (isCustomFolder(folder))
+    return {
+      ...account,
+      folders: account.folders?.map((f) =>
+        f.id === folder ? { ...f, unread: Math.max(0, f.unread - 1) } : f,
+      ),
+    }
   const count = Math.max(0, folderCount(account, folder) - 1)
   if (folder === "inbox") return { ...account, unread: count }
   return { ...account, unreadByFolder: { ...account.unreadByFolder, [folder]: count } }
@@ -106,7 +110,7 @@ function SidebarScroll({ children }: { children: ReactNode }) {
 
 function App() {
   const [state, setState] = useState<State>()
-  const [section, setSection] = useState<"chat" | "compose" | Folder>("chat")
+  const [selectedSection, setSection] = useState<"chat" | "compose" | Folder>("chat")
   const [chat, setChat] = useState<Chat | null>(null)
   const [text, setText] = useState("")
   const [pending, setPending] = useState("")
@@ -153,10 +157,19 @@ function App() {
   }, [unfinished])
   // An alert opens that mailbox without changing the sender of an unfinished
   // conversation or a draft kept in the editor.
-  const browsing = section !== "chat" && section !== "compose"
+  const browsing = selectedSection !== "chat" && selectedSection !== "compose"
   const selected = browsing && alertInbox ? alertInbox.email : state?.prefs.email
   const account = state?.accounts?.find((a) => a.email === selected) ?? state?.accounts?.[0]
   const summaries = useReaderSummaries(account?.email)
+  // A custom folder belongs to exactly one account. When it disappears, never
+  // request its contents using a different account's credentials.
+  const section =
+    isCustomFolder(selectedSection) && !account?.folders?.some((f) => f.id === selectedSection)
+      ? "inbox"
+      : selectedSection
+  useEffect(() => {
+    if (section !== selectedSection) setSection(section)
+  }, [section, selectedSection])
   useEffect(() => {
     if (alertInbox && (!browsing || account?.email !== alertInbox.email)) setAlertInbox(undefined)
   }, [browsing, account?.email, alertInbox])
@@ -198,8 +211,8 @@ function App() {
         const accounts = current.accounts.map((a) => {
           const updated = counts.get(a.email)
           if (!updated) return a
-          const { unread, unreadByFolder, drafts } = updated
-          return { ...a, unread, unreadByFolder, drafts }
+          const { unread, unreadByFolder, drafts, folders } = updated
+          return { ...a, unread, unreadByFolder, drafts, folders }
         })
         return { ...current, accounts }
       })
@@ -229,7 +242,7 @@ function App() {
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setDrawer(false)
+        if (!document.querySelector("dialog[open]")) setDrawer(false)
         return
       }
       if (
@@ -508,7 +521,7 @@ function App() {
     },
   }
   const { glaze, dark } = state.prefs
-  const current = folders.find((f) => f.key === section)
+  const current = folderName(account, section, en)
   const history = state.chats ?? []
   const filtered = history.filter((c) =>
     chatTitle(c, en)
@@ -550,37 +563,35 @@ function App() {
               </span>
             </Button>
             <SidebarScroll>
-              <nav aria-label={t("邮箱文件夹", "Mail folders")}>
-                <div className="side-label">{t("邮箱", "Mail")}</div>
-                {folders.map(({ key, label, english, icon: Icon }) => {
-                  const count = folderCount(account, key)
-                  const countLabel =
-                    key === "drafts"
-                      ? t(`${count} 封草稿`, `${count} drafts`)
-                      : t(`${count} 封未读`, `${count} unread`)
-                  return (
-                    <button
-                      className="nav-row"
-                      key={key}
-                      disabled={busy}
-                      aria-current={key === section ? "page" : undefined}
-                      onClick={() => openFolder(key)}
-                    >
-                      <Icon size={18} />
-                      {t(label, english)}
-                      {count > 0 && (
-                        <span
-                          className="count"
-                          data-kind={key === "drafts" ? "drafts" : "unread"}
-                          title={countLabel}
-                        >
-                          {count}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </nav>
+              <FolderNavigation
+                key={account.email}
+                session={session}
+                active={section}
+                open={openFolder}
+                disabled={busy}
+                notify={setNotice}
+                onDelete={() => setCacheVersion((v) => v + 1)}
+                markRead={async (folder) => {
+                  setError("")
+                  try {
+                    const { count } = await call("mail.readFolder", {
+                      email: account.email,
+                      folder: folder.id,
+                    })
+                    setNotice(
+                      t(
+                        `已将「${folder.name}」中的 ${count} 封邮件标为已读`,
+                        `Marked ${count} ${count === 1 ? "message" : "messages"} in “${folder.name}” as read`,
+                      ),
+                    )
+                  } catch (e) {
+                    setError(getError(e))
+                  } finally {
+                    // Some IMAP batches can succeed before the connection is interrupted.
+                    mailChanged()
+                  }
+                }}
+              />
               <hr />
               <section aria-label={t("最近对话", "Recent chats")}>
                 <div className="side-label">
@@ -680,7 +691,11 @@ function App() {
                   else showChat()
                 }}
               />
-              {current && <strong className="folder-title">{t(current.label, current.english)}</strong>}
+              {current && (
+                <strong className="folder-title" title={current}>
+                  {current}
+                </strong>
+              )}
               <div className="spacer" />
               <div className="glazes" role="group" aria-label={t("瓷面釉色", "Glaze")}>
                 {glazes.map(([key, label, english]) => (
@@ -720,7 +735,7 @@ function App() {
             {error && <Notice message={error} clear={() => setError("")} />}
             {notice && (
               <div className="notice" role="status">
-                <CircleCheck size={16} />
+                {browsing ? <Info size={16} /> : <CircleCheck size={16} />}
                 {notice}
                 <IconButton
                   size="sm"
@@ -806,6 +821,7 @@ function App() {
                 summaries={summaries}
                 folder={section}
                 refreshCounts={refreshCounts}
+                notify={setNotice}
                 pendingReads={pendingReads}
                 openedMessage={openedMessage}
                 cacheVersion={

@@ -135,9 +135,9 @@ func (db *DB) ApplyWith(put []mailbox.Message, remove []string, beforeCommit fun
 }
 
 // ApplyInbox updates the delivery checkpoint and the message rows together.
-// No notification can be published until this transaction commits.
-func (db *DB) ApplyInbox(put []mailbox.Message, remove []string, source string, advance func(string) (string, error)) error {
-	return db.commit(put, remove, nil, "inbox:"+db.prefix+source, advance)
+// As with ApplyWith, a failed workspace update rolls back local delivery.
+func (db *DB) ApplyInbox(put []mailbox.Message, remove []string, source string, advance func(string) (string, error), beforeCommit func() error) error {
+	return db.commit(put, remove, beforeCommit, "inbox:"+db.prefix+source, advance)
 }
 
 func (db *DB) commit(put []mailbox.Message, remove []string, beforeCommit func() error, key string, advance func(string) (string, error)) error {

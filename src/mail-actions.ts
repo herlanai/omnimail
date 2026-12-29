@@ -1,5 +1,5 @@
 import { call, type Letter, type Message } from "./api"
-import type { Folder } from "./MailPane"
+import { isInboxView, type Folder } from "./folders"
 
 export type MailAction =
   | "read"
@@ -15,11 +15,12 @@ export type MailAction =
   | "junk"
 
 export function destinations(folder: Folder) {
-  const category = ["inbox", "subscriptions", "promotions"].includes(folder)
+  const category = isInboxView(folder)
   return {
+    move: category,
     promotions: category && folder !== "promotions",
     subscriptions: category && folder !== "subscriptions",
-    inbox: ["junk", "trash", "subscriptions", "promotions"].includes(folder),
+    inbox: folder === "junk" || folder === "trash" || (category && folder !== "inbox"),
     junk: category || folder === "starred",
     trash: folder !== "trash",
   }

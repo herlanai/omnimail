@@ -18,6 +18,7 @@ import {
   Ellipsis,
   ExternalLink,
   Forward,
+  FolderInput,
   Languages,
   Mail,
   MailOpen,
@@ -37,8 +38,8 @@ import { call, getError, type Letter, type Message, type Session } from "./api"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
 import { destinations, messageLetter, type MailAction } from "./mail-actions"
-import { MailMenuItem } from "./MailContextMenu"
-import type { Folder } from "./MailPane"
+import type { Folder } from "./folders"
+import { MenuItem } from "./ContextMenu"
 import { ReaderAI, ReaderSummary, readerText } from "./ReaderAI"
 import { formattedBody, plainBody, ReaderBody } from "./ReaderBody"
 import { ReaderAttachments } from "./ReaderAttachments"
@@ -54,6 +55,7 @@ type Props = {
   onAction: (action: MailAction) => Promise<void>
   reloadLayout?: () => Promise<void>
   menuBusy: boolean
+  move: () => void
   folder: Folder
   session: Session
   navigation?: ReactNode
@@ -182,6 +184,7 @@ export function Reader({
   onAction,
   reloadLayout,
   menuBusy,
+  move,
   folder,
   session,
   navigation,
@@ -345,12 +348,12 @@ export function Reader({
             trigger={<Ellipsis size={19} />}
           >
             {(close) => {
-              const item = (Icon: typeof Reply, label: string, fn: () => void, destructive = false) => (
-                <MailMenuItem
+              const item = (Icon: typeof Reply, label: string, fn: () => void, danger = false) => (
+                <MenuItem
                   icon={Icon}
                   label={label}
-                  destructive={destructive}
-                  onSelect={() => {
+                  danger={danger}
+                  choose={() => {
                     close()
                     fn()
                   }}
@@ -358,6 +361,7 @@ export function Reader({
               )
               return (
                 <>
+                  {moves.move && item(FolderInput, t("移动到文件夹…", "Move to folder…"), move)}
                   {moves.promotions &&
                     item(Megaphone, t("归入广告邮件", "Move to Promotions"), () => act("promotions"))}
                   {moves.subscriptions &&

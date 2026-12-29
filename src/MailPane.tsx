@@ -1,21 +1,6 @@
 import { useCallback, useState, useEffect, useRef, useLayoutEffect, type RefObject } from "react"
 import { Button, IconButton, Input, Surface, Spinner, Avatar } from "@openvibekit/ceraui"
-import {
-  ChevronLeft,
-  ChevronRight,
-  Megaphone,
-  Pin,
-  Rss,
-  ShieldAlert,
-  FilePenLine,
-  Inbox,
-  MailOpen,
-  RefreshCw,
-  Search,
-  Send,
-  Star,
-  Trash2,
-} from "lucide-react"
+import { ChevronLeft, ChevronRight, Pin, MailOpen, RefreshCw, Search, Star } from "lucide-react"
 import { call, getError, readMessage, type Letter, type Message, type Session } from "./api"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
@@ -23,21 +8,13 @@ import { MailDivider, useMailSplit } from "./MailDivider"
 import { Reader, openPreview, previewWindow } from "./Reader"
 import type { useReaderSummaries } from "./ReaderAI"
 import { formattedBody } from "./ReaderBody"
-import { MailContextMenu, type MenuAction, type MenuTarget } from "./MailContextMenu"
+import { MailContextMenu, type MenuAction } from "./MailContextMenu"
+import type { MenuTarget } from "./ContextMenu"
 import { exportMessage, messageLetter, type MailAction } from "./mail-actions"
 import { Sender } from "./shared"
+import { isInboxView, type Folder } from "./folders"
+import { MoveMailDialog } from "./MoveMailDialog"
 
-export const folders = [
-  { key: "inbox", label: "收件箱", english: "Inbox", icon: Inbox },
-  { key: "starred", label: "星标邮件", english: "Starred", icon: Star },
-  { key: "drafts", label: "草稿箱", english: "Drafts", icon: FilePenLine },
-  { key: "sent", label: "已发送", english: "Sent", icon: Send },
-  { key: "subscriptions", label: "订阅", english: "Subscriptions", icon: Rss },
-  { key: "promotions", label: "广告邮件", english: "Promotions", icon: Megaphone },
-  { key: "junk", label: "垃圾邮件", english: "Spam", icon: ShieldAlert },
-  { key: "trash", label: "已删除", english: "Trash", icon: Trash2 },
-] as const
-export type Folder = (typeof folders)[number]["key"]
 export type PendingRead = { email: string; folder: Folder; id: string; result: Promise<unknown> }
 function dateLabel(iso: string, en: boolean) {
   const date = new Date(iso)
@@ -52,6 +29,7 @@ export function MailPane({
   folder,
   cacheVersion,
   refreshCounts,
+  notify,
   pendingReads,
   openedMessage,
   saveListWidth,
@@ -65,6 +43,7 @@ export function MailPane({
   folder: Folder
   cacheVersion: number
   refreshCounts: () => Promise<void>
+  notify: (note: string) => void
   pendingReads: RefObject<Set<PendingRead>>
   openedMessage: (email: string, folder: Folder) => void
   saveListWidth: (width: number) => void
@@ -83,12 +62,14 @@ export function MailPane({
   const [paging, setPaging] = useState(false)
   const [error, setError] = useState("")
   const [filter, setFilter] = useState("")
+  const [move, setMove] = useState<Message>()
   const [menu, setMenu] = useState<MenuTarget>()
   const closeMenu = useCallback(() => setMenu(undefined), [])
   const [menuBusy, setMenuBusy] = useState(false)
   const [changing, setChanging] = useState(false)
-  const [orderVersion, reorder] = useState(0)
-  const appliedOrder = useRef(0)
+  const [localVersion, refreshLocal] = useState(0)
+  const appliedLocal = useRef(0)
+  const reconcileMove = useRef(false)
   const [details, setDetails] = useState<Message>()
   const [fileError, setFileError] = useState("")
   const [fileAttempt, retryFiles] = useState(0)
@@ -123,13 +104,6 @@ export function MailPane({
   const selected = preview?.row ?? details
   const reading = !!preview && !preview.error
   const [version, bump] = useState(0)
-  const [notice, setNotice] = useState("")
-  useEffect(() => {
-    if (notice) {
-      const timer = setTimeout(() => setNotice(""), 3300)
-      return () => clearTimeout(timer)
-    }
-  }, [notice])
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const layout = useMailSplit(session.state.prefs.listWidth, saveListWidth)
@@ -156,7 +130,7 @@ export function MailPane({
       () => setUnread(id, false),
       (e) => {
         setUnread(id, true)
-        setNotice(t("未能同步已读状态。", "Couldn’t mark as read. ") + getError(e))
+        notify(t("未能同步已读状态。", "Couldn’t mark as read. ") + getError(e))
       },
     )
     setUnread(id, false, pending)
@@ -250,7 +224,7 @@ export function MailPane({
         if (targetId) {
           const target = loaded.find((row) => row.id === targetId)
           if (target) void read(target)
-          else setNotice(t("这封邮件已不在收件箱中。", "This message is no longer in the inbox."))
+          else notify(t("这封邮件已不在收件箱中。", "This message is no longer in the inbox."))
         }
         if (sync) void refreshCounts()
       } catch (e) {
@@ -268,11 +242,11 @@ export function MailPane({
     }
   }, [email, folder, version, pop, local, cachedOnly, initialMessageId])
   useEffect(() => {
-    const orderChanged = appliedOrder.current !== orderVersion
-    if ((!orderChanged && appliedCache.current === cacheVersion) || loading || syncing || paging || reading)
+    const localChanged = appliedLocal.current !== localVersion
+    if ((!localChanged && appliedCache.current === cacheVersion) || loading || syncing || paging || reading)
       return
-    const inbox = ["inbox", "promotions", "subscriptions"].includes(folder)
-    if (!orderChanged && !outgoing && !inbox && !(pop && folder === "starred")) return
+    const inbox = isInboxView(folder)
+    if (!localChanged && !outgoing && !inbox && !(pop && folder === "starred")) return
     // Refresh all loaded pages together. Leave the reader, filter, focus and
     // scroll containers mounted even if the open message leaves the list.
     let active = true
@@ -287,20 +261,30 @@ export function MailPane({
         more = !!page.more && !!page.messages?.length
       } while (more && messages.length < rows.length)
       appliedCache.current = cacheVersion
-      appliedOrder.current = orderVersion
-      setRows(withReadFlags(messages, started))
+      appliedLocal.current = localVersion
+      if (reconcileMove.current) {
+        reconcileMove.current = false
+        setDetails((current) => (current && messages.some((m) => m.id === current.id) ? current : undefined))
+      }
+      const updated = withReadFlags(messages, started)
+      setRows(updated)
+      // A folder-wide read can also change the open letter's toolbar.
+      setDetails((current) => {
+        const row = current && updated.find((m) => m.id === current.id)
+        return current && row && row.unread !== current.unread ? { ...current, unread: row.unread } : current
+      })
       setMore(more)
       setWarning("")
     }
     void refreshCache().catch(() => {
-      if (active && orderChanged)
-        setNotice(t("请刷新列表查看置顶顺序。", "Refresh the list to see pin changes."))
+      if (active && localChanged)
+        notify(t("请刷新列表查看最新邮件。", "Refresh the list to see your changes."))
     })
     return () => {
       active = false
     }
   }, [
-    orderVersion,
+    localVersion,
     cacheVersion,
     email,
     folder,
@@ -357,7 +341,7 @@ export function MailPane({
       if (action === "read" || action === "unread") {
         setUnread(id, action === "unread")
       } else if (action === "pin" || action === "unpin") {
-        reorder((v) => v + 1)
+        refreshLocal((v) => v + 1)
         return
       } else if (action === "star" || (action === "unstar" && folder !== "starred")) {
         // Keep a concurrent automatic Seen update independent of this flag.
@@ -373,7 +357,7 @@ export function MailPane({
           trash: t("已移入已删除", "Moved to Trash"),
           junk: t("已移入垃圾邮件", "Moved to Spam"),
         }
-        setNotice(moved[action])
+        notify(moved[action])
         setDetails((current) => (current?.id === id ? undefined : current))
         setRows((list) => list.filter((row) => row.id !== id))
         bump((n) => n + 1)
@@ -387,15 +371,19 @@ export function MailPane({
   async function choose(m: Message, action: MenuAction) {
     closeMenu()
     if (menuBusy || changing || paging) return
+    if (action === "move") {
+      setMove(m)
+      return
+    }
     setMenuBusy(true)
     setError("")
-    setNotice("")
+    notify("")
     if (preview?.row.id === m.id) back()
     const token = ++activeMenuAction.current
     const query = { email, folder, id: m.id }
     try {
       if (action === "export") {
-        if (await exportMessage(email, folder, m.id)) setNotice(t("已导出邮件", "Message exported"))
+        if (await exportMessage(email, folder, m.id)) notify(t("已导出邮件", "Message exported"))
       } else if (action === "window" && session.state.desktop) {
         await call("mail.reader", {
           query,
@@ -465,7 +453,7 @@ export function MailPane({
     if (message?.id !== id || !message.richBody)
       throw new Error(t("无法重新加载原信排版", "Couldn’t reload the original formatting."))
     setDetails((current) => (current?.id === id ? { ...current, richBody: message.richBody } : current))
-    setNotice(t("已重新加载原信排版", "Original formatting reloaded"))
+    notify(t("已重新加载原信排版", "Original formatting reloaded"))
   }
 
   async function read(m: Message) {
@@ -490,11 +478,6 @@ export function MailPane({
   }
   return (
     <section className="mail-pane" ref={layout.pane} data-split={layout.split}>
-      {notice && (
-        <div role="status" className="notice">
-          {notice}
-        </div>
-      )}
       <section
         id="mail-list-panel"
         className="mail-list-panel"
@@ -606,6 +589,32 @@ export function MailPane({
           )}
         </div>
       </section>
+      {move && (
+        <MoveMailDialog
+          session={session}
+          source={folder}
+          message={move}
+          close={() => setMove(undefined)}
+          moved={({ count, movedIds }, note) => {
+            setMove(undefined)
+            setError("")
+            notify(note)
+            if (count) {
+              if (movedIds) {
+                const removed = new Set(movedIds)
+                if (preview && removed.has(preview.row.id)) back()
+                setRows((current) => current.filter((m) => !removed.has(m.id)))
+                setDetails((current) => (current && removed.has(current.id) ? undefined : current))
+              } else {
+                // Large moves omit IDs. Reconcile the reader against the reloaded pages.
+                reconcileMove.current = true
+              }
+              refreshLocal((v) => v + 1)
+            }
+            void refreshCounts()
+          }}
+        />
+      )}
       {menu && target && (
         <MailContextMenu
           target={menu}
@@ -640,6 +649,7 @@ export function MailPane({
               menuBusy={menuBusy}
               onAction={(action) => act(selected, action)}
               reloadLayout={!local && !pop && details ? reloadLayout : undefined}
+              move={() => setMove(selected)}
               session={session}
               folder={folder}
               compose={compose}

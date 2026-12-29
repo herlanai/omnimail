@@ -59,6 +59,32 @@ func TestReloadRichBodyKeepsLocalMailState(t *testing.T) {
 	}
 }
 
+func TestReloadRichBodyInCustomFolder(t *testing.T) {
+	s, ctx := letterDemo(t), t.Context()
+	const email = "reader@demo.invalid"
+	addIMAPFixture(t, s, email, "imap.demo.invalid")
+	custom := createMailFolder(t, s, email, "Reports")
+	m := imapFixture(email, "filed")
+	if err := s.changeMail(email, []mailbox.Message{m}, nil, func(d *store) {
+		d.classify(email, m.ID, custom)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := MailQuery{Email: email, Folder: custom, ID: m.ID, Reload: true, BodyFirst: true}
+	const rich = "<p>Updated layout</p>"
+	res := s.readWith(ctx, q, func(_ context.Context, _ mailbox.Account, folder, id string) (mailbox.Message, error) {
+		if folder != "inbox" || id != m.ID {
+			t.Fatal("custom folder sent as a physical IMAP mailbox")
+		}
+		fresh := m
+		fresh.RichBody = rich
+		return fresh, nil
+	})
+	if res.Error != "" || len(res.Messages) != 1 || res.Messages[0].Folder != custom || res.Messages[0].RichBody != rich || !res.Messages[0].Unread {
+		t.Fatal("custom folder lost its view, unread flag or reloaded HTML", res.Error)
+	}
+}
+
 func TestReloadRichBodyRejectsUnsupportedQueries(t *testing.T) {
 	s := popService(t)
 	q := MailQuery{Email: "reader@demo.invalid", Folder: "inbox", ID: "full", Reload: true}

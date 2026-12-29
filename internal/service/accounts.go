@@ -287,6 +287,7 @@ func (s *Service) Disconnect(ctx context.Context, r RemoveInput) Status {
 		delete(d.Secrets, r.Email)
 		delete(d.Contacts, r.Email)
 		delete(d.Categories, r.Email)
+		delete(d.Folders, r.Email)
 		delete(d.Pins, r.Email)
 		d.Chats = slices.DeleteFunc(d.Chats, func(c Chat) bool { return c.Email == r.Email })
 		if d.Prefs.Email == r.Email {
