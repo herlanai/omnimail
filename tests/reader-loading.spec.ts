@@ -3,7 +3,7 @@ import { expect, test, type Page, type Route } from "@playwright/test"
 const email = "lin@demo.invalid"
 const date = "2026-12-28T08:30:00Z"
 
-async function openInbox(page: Page) {
+async function openInbox(page: Page, protocol = "imap") {
   const messages = [
     ["下周排期", "周二上午一起确认项目排期。"],
     [
@@ -12,7 +12,7 @@ async function openInbox(page: Page) {
     ],
     ["样册寄送确认", "本周完成打样，请确认收件地址。"],
   ].map(([subject, preview], index) => ({
-    id: String(index),
+    id: protocol === "pop3" ? "pop-" + String(index).padStart(64, "0") : String(index),
     subject,
     preview,
     date,
@@ -38,7 +38,7 @@ async function openInbox(page: Page) {
             local: false,
             unread: messages.filter((m) => m.unread).length,
             drafts: 0,
-            server: { email, protocol: "imap", host: "imap.demo.invalid", port: 993 },
+            server: { email, protocol, host: "mail.demo.invalid", port: protocol === "pop3" ? 995 : 993 },
           },
         ],
         prefs: { email, language: "zh", glaze: "ivory", dark: false },
@@ -77,7 +77,9 @@ async function openInbox(page: Page) {
       ...message,
       body: message.subject + "完整正文",
       richBody:
-        phase === "reload" ? '<div style="background-color:#002255;color:white">原信排版</div>' : undefined,
+        phase === "reload"
+          ? '<div style="background-color:#002255;color:white">原信排版</div><a href="https://stats.example.invalid/">查看统计</a>'
+          : undefined,
       attachmentsDeferred: phase === "deferred",
       attachments: phase === "files" ? [{ name: message.subject + ".txt", data: "dGVzdA==" }] : undefined,
     }
@@ -205,5 +207,19 @@ test("reload only the selected IMAP layout without losing cached text, files or 
   await expect(page.getByRole("link", { name: "下周排期.txt" })).toBeVisible()
   await page.getByRole("button", { name: "查看纯文本" }).click()
   await expect(body).toHaveText("下周排期完整正文")
+  expect(marked).toEqual([])
+})
+
+test("reload links in a cached POP3 delivery on demand", async ({ page }) => {
+  const { rows, finish, marked } = await openInbox(page, "pop3")
+  await rows.first().click()
+  await finish(0)
+  const stats = page.getByRole("link", { name: "查看统计" })
+  await expect(page.locator(".reader-body")).toHaveText("下周排期完整正文")
+  await expect(stats).toHaveCount(0)
+  await page.getByRole("button", { name: "更多操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "重新加载原信排版与链接" }).click()
+  await finish(0, "", "reload")
+  await expect(stats).toHaveAttribute("href", "https://stats.example.invalid/")
   expect(marked).toEqual([])
 })

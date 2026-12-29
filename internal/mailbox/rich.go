@@ -8,9 +8,12 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	_ "golang.org/x/image/webp"
 	"golang.org/x/net/html"
@@ -22,6 +25,66 @@ const richLimit = 2 << 20
 // Remote mail uses the same policy with its own bounded MIME image map.
 func SafeHTML(source string) string {
 	return cleanRichBody(source, relatedImages{})
+}
+
+// IsWebLink validates the original destination before either rendering a
+// message link or handing it to the OS. Never resolve a relative URL against
+// the application's loopback origin, or allow a different system handler.
+func IsWebLink(raw string) bool {
+	if raw == "" || len(raw) > 8192 || !utf8.ValidString(raw) || strings.ContainsAny(raw, "\\\"<>") ||
+		strings.IndexFunc(raw, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+		}) >= 0 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		if port, err := strconv.ParseUint(p, 10, 16); err != nil || port == 0 {
+			return false
+		}
+	}
+	host := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		ip, err := netip.ParseAddr(host)
+		return err == nil && ip.Is6() && ip.Zone() == ""
+	}
+	return !strings.ContainsAny(host, "[]:%") && !strings.HasPrefix(host, ".") && !strings.Contains(host, "..")
+}
+
+func linkFragment(href string) string {
+	const maxName = 512
+	if !strings.HasPrefix(href, "#") || len(href) > 1+3*maxName { // '#' plus percent-encoded bytes
+		return ""
+	}
+	name, err := url.PathUnescape(href[1:])
+	if err != nil || len(name) > maxName || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return name
+}
+
+func readerHref(n *html.Node) string {
+	for _, a := range n.Attr {
+		if a.Namespace == "" && a.Key == "href" {
+			return strings.TrimSpace(a.Val)
+		}
+	}
+	return ""
+}
+
+// Only preserve names referenced by local links. The display layer chooses
+// its own IDs; sender-supplied names cannot collide with application controls.
+func writeReaderAnchor(out *strings.Builder, n *html.Node, targets map[string]bool) {
+	for _, a := range n.Attr {
+		if a.Namespace == "" && (a.Key == "id" || a.Key == "data-reader-anchor" || n.Data == "a" && a.Key == "name") && targets[a.Val] {
+			out.WriteString(` data-reader-anchor="` + html.EscapeString(a.Val) + `"`)
+			delete(targets, a.Val)
+			return
+		}
+	}
 }
 
 // Only raster data verified locally may become an image source. CID and
@@ -149,8 +212,8 @@ func hiddenReaderNode(n *html.Node) bool {
 	return false
 }
 
-// Reconstruct the fragment from a small grammar. No raw tokens, namespaced
-// nodes, arbitrary CSS or URL-bearing attributes are copied from the sender.
+// Reconstruct the fragment from a small grammar. Only validated links and
+// verified inline raster images can carry destinations.
 func cleanRichBody(source string, images relatedImages) string {
 	if source == "" || len(source) > richLimit {
 		return ""
@@ -168,6 +231,14 @@ func cleanRichBody(source string, images relatedImages) string {
 		return ""
 	}
 	rules := readStyleRules(doc)
+	targets := make(map[string]bool)
+	for n := range doc.Descendants() {
+		if n.Data == "a" && n.Namespace == "" {
+			if name := linkFragment(readerHref(n)); name != "" {
+				targets[name] = true
+			}
+		}
+	}
 	var out strings.Builder
 	visible := false
 	remaining, pixels, count := inlineBytes, 12_000_000, 64
@@ -189,6 +260,7 @@ func cleanRichBody(source string, images relatedImages) string {
 			return
 		}
 		tag := n.Data
+		var href string
 		switch tag {
 		case "head", "title", "style", "script", "noscript", "template", "iframe", "frame", "object", "embed",
 			"audio", "video", "canvas", "form", "button", "input", "textarea", "select", "svg", "math":
@@ -221,15 +293,19 @@ func cleanRichBody(source string, images relatedImages) string {
 			if width > 0 && width <= 2000 {
 				out.WriteString(` width="` + strconv.Itoa(width) + `"`)
 			}
+			writeReaderAnchor(&out, n, targets)
 			writeRichAttributes(&out, n, rule.css, "")
 			out.WriteByte('>')
 			visible = true
 			return
 		case "br":
-			out.WriteString("<br>")
+			out.WriteString("<br")
+			writeReaderAnchor(&out, n, targets)
+			out.WriteByte('>')
 			return
 		case "hr":
 			out.WriteString("<hr")
+			writeReaderAnchor(&out, n, targets)
 			writeRichAttributes(&out, n, rule.css, "")
 			out.WriteByte('>')
 			return
@@ -237,6 +313,7 @@ func cleanRichBody(source string, images relatedImages) string {
 			// html.Parse also synthesizes a body for every fragment. Only
 			// wrap it when actual sender formatting needs to be inherited.
 			var attrs strings.Builder
+			writeReaderAnchor(&attrs, n, targets)
 			writeRichAttributes(&attrs, n, rule.css, "")
 			if attrs.Len() > 0 {
 				out.WriteString("<div" + attrs.String() + ">")
@@ -250,8 +327,13 @@ func cleanRichBody(source string, images relatedImages) string {
 			return
 		case "p", "div", "span", "blockquote", "pre", "code", "b", "strong", "em", "i", "u", "s", "del", "small",
 			"sub", "sup", "mark", "abbr", "kbd", "strike", "center", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "li", "dl", "dt", "dd",
-			"table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "figure", "figcaption":
-		case "font", "a":
+			"table", "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th", "figure", "figcaption":
+		case "a":
+			href = readerHref(n)
+			if linkFragment(href) == "" && !IsWebLink(href) {
+				tag, href = "span", ""
+			}
+		case "font":
 			tag = "span"
 		case "section", "article", "main", "header", "footer", "address":
 			tag = "div"
@@ -260,6 +342,10 @@ func cleanRichBody(source string, images relatedImages) string {
 		}
 		if tag != "" {
 			out.WriteString("<" + tag)
+			if href != "" {
+				out.WriteString(` href="` + html.EscapeString(href) + `"`)
+			}
+			writeReaderAnchor(&out, n, targets)
 			if n.Data == "table" {
 				cellPadding = ""
 				for _, a := range n.Attr {
@@ -274,7 +360,7 @@ func cleanRichBody(source string, images relatedImages) string {
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			visit(c, cellPadding)
 		}
-		if tag != "" {
+		if tag != "" && tag != "col" {
 			out.WriteString("</" + tag + ">")
 		}
 	}

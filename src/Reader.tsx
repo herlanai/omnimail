@@ -41,6 +41,7 @@ import { destinations, messageLetter, type MailAction } from "./mail-actions"
 import type { Folder } from "./folders"
 import { MenuItem } from "./ContextMenu"
 import { ReaderAI, ReaderSummary, readerText } from "./ReaderAI"
+import { bindReaderLinks } from "./reader-links"
 import { formattedBody, plainBody, ReaderBody } from "./ReaderBody"
 import { ReaderAttachments } from "./ReaderAttachments"
 import readerHTML from "./reader-html.css?inline"
@@ -115,10 +116,10 @@ export function previewWindow(
     ${readerHTML}
     img,table{max-width:100%;height:auto}
     .reader-table{overflow-x:auto;overflow-wrap:break-word}
-    a{color:inherit;text-underline-offset:3px}
-    table:not(.reader-layout){border-collapse:collapse}
-    :is(th,td):not(.reader-layout-cell){border:1px solid #8885;padding:5px 10px}
-    blockquote{margin:1em 0;border-left:3px solid #8885;padding-left:1em}
+    .reader-reflow a{color:inherit;text-underline-offset:3px}
+    .reader-reflow table:not(.reader-layout){border-collapse:collapse}
+    .reader-reflow :is(th,td):not(.reader-layout-cell){border:1px solid #8885;padding:5px 10px}
+    .reader-reflow blockquote{margin:1em 0;border-left:3px solid #8885;padding-left:1em}
     pre{white-space:pre-wrap}
     .summary{margin:0 0 20px;padding:12px 16px;border:1px solid #987bc42b;background:#987bc414;border-radius:16px;font-size:14px}
     .summary summary{font-weight:600;color:${dark ? "#c9b5f3" : "#705499"};cursor:pointer}
@@ -142,6 +143,7 @@ export function previewWindow(
   if (rich) text.className = "reader-body reader-formatted"
   else text.style.whiteSpace = "pre-wrap"
   text.append(doc.importNode(rich || plainBody(m.body || m.preview), true))
+  bindReaderLinks(text)
   doc.body.append(text)
   return true
 }
@@ -370,14 +372,17 @@ export function Reader({
                   {item(Sparkles, t("用这封邮件…", "Use this message…"), () => show("use"))}
                   <hr />
                   {item(Languages, t("翻译邮件", "Translate message"), () => show("translate"))}
-                  {!reflow &&
-                    reloadLayout &&
-                    item(RefreshCw, t("重新加载原信排版", "Reload original formatting"), () => {
-                      void run(async () => {
-                        await reloadLayout()
-                        setPlain(false)
-                      })
-                    })}
+                  {reloadLayout &&
+                    item(
+                      RefreshCw,
+                      t("重新加载原信排版与链接", "Reload original formatting and links"),
+                      () => {
+                        void run(async () => {
+                          await reloadLayout()
+                          setPlain(false)
+                        })
+                      },
+                    )}
                   {moves.junk && item(ShieldAlert, t("移入垃圾邮件", "Move to Spam"), () => act("junk"))}
                   {moves.trash && item(Trash2, t("移入已删除", "Move to Trash"), () => act("trash"), true)}
                 </>
@@ -486,7 +491,11 @@ export function Reader({
               <p className="message-body">{translation.text}</p>
             </div>
           )}
-          {preview ? <ReaderPreview {...preview} text={m.preview} /> : <ReaderBody rich={rich} text={body} />}
+          {preview ? (
+            <ReaderPreview {...preview} text={m.preview} />
+          ) : (
+            <ReaderBody rich={rich} text={body} desktop={session.state.desktop} onError={setError} />
+          )}
           {!preview && m.warning && <p role="alert">{feedback(m.warning, en)}</p>}
           {files && (
             <div className="reader-files">

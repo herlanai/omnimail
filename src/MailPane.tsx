@@ -453,7 +453,7 @@ export function MailPane({
     if (message?.id !== id || !message.richBody)
       throw new Error(t("无法重新加载原信排版", "Couldn’t reload the original formatting."))
     setDetails((current) => (current?.id === id ? { ...current, richBody: message.richBody } : current))
-    notify(t("已重新加载原信排版", "Original formatting reloaded"))
+    notify(t("已重新加载原信排版与链接", "Original formatting and links reloaded"))
   }
 
   async function read(m: Message) {
@@ -648,7 +648,11 @@ export function MailPane({
               }
               menuBusy={menuBusy}
               onAction={(action) => act(selected, action)}
-              reloadLayout={!local && !pop && details ? reloadLayout : undefined}
+              reloadLayout={
+                !local && details && (!pop || (!outgoing && /^pop-[0-9a-f]{64}$/.test(details.id)))
+                  ? reloadLayout
+                  : undefined
+              }
               move={() => setMove(selected)}
               session={session}
               folder={folder}

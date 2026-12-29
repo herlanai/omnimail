@@ -184,3 +184,24 @@ func TestNewsletterCSSIsLocalAndBounded(t *testing.T) {
 		t.Error("oversized CSS should fall back to unstyled content")
 	}
 }
+
+func TestOriginalReaderButtonStyle(t *testing.T) {
+	const html = `<style>.cta{display:inline-block; background:#6246ed; border-radius:999px}</style>
+<a class="cta" href="https://example.org/stats?ref=mail&amp;id=21" style="color:#fff;padding:10px 18px;font-weight:550;font-size:15.5px;line-height:1.5em;text-decoration:none;position:fixed;z-index:99">查看统计</a>`
+	got := SafeHTML(html)
+	for _, want := range []string{`href="https://example.org/stats?ref=mail&amp;id=21"`, "display:inline-block;", "border-radius:999px;", "padding:10px 18px;", "font-weight:550;", "font-size:15.5px;", "line-height:1.5em;", "text-decoration:none;"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "position:") || strings.Contains(got, "z-index:") || SafeHTML(got) != got {
+		t.Fatalf("unsafe or unstable button: %s", got)
+	}
+}
+
+func TestOriginalColumnWidths(t *testing.T) {
+	got := SafeHTML(`<table><colgroup><col width="50%"><col span="2" style="width:25%"></colgroup><tr><td>A</td><td>B</td><td>C</td></tr></table>`)
+	if !strings.Contains(got, `<colgroup><col style="width:50%;"><col span="2" style="width:25%;"></colgroup>`) || SafeHTML(got) != got {
+		t.Fatalf("lost table column widths: %s", got)
+	}
+}

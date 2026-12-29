@@ -84,6 +84,13 @@ func register(ctx context.Context, s *service.Service) *bindings {
 		desktop = app
 		return nil
 	})
+	bind(b, "mail.openLink", func(ctx context.Context, r LinkInput) service.Status {
+		// A web preview opens links in its own browser, never on the host.
+		if desktop == nil {
+			return service.Status{Error: "此链接无效或不受支持"}
+		}
+		return openMailLink(ctx, r)
+	})
 	bind(b, "mail.export", func(ctx context.Context, q service.MailQuery) service.Progress {
 		return s.Export(ctx, q, func(ctx context.Context, raw []byte) (bool, error) {
 			return saveEML(ctx, desktop, raw)

@@ -28,11 +28,12 @@ const (
 )
 
 var (
-	errPOP     = errors.New("无法连接 POP3 服务器，请检查主机、TLS 设置和网络")
-	errPOPAuth = errors.New("POP3 登录失败，请确认已开启 POP3 并使用客户端授权码")
-	errPOPUIDL = errors.New("POP3 服务器必须支持 UIDL，才能避免重复收取")
-	errPOPList = errors.New("POP3 邮件标识列表无效或过大")
-	errPOPRead = errors.New("POP3 邮件读取失败，请稍后重试")
+	errPOP         = errors.New("无法连接 POP3 服务器，请检查主机、TLS 设置和网络")
+	errPOPAuth     = errors.New("POP3 登录失败，请确认已开启 POP3 并使用客户端授权码")
+	errPOPUIDL     = errors.New("POP3 服务器必须支持 UIDL，才能避免重复收取")
+	errPOPList     = errors.New("POP3 邮件标识列表无效或过大")
+	errPOPRead     = errors.New("POP3 邮件读取失败，请稍后重试")
+	ErrPOPOriginal = errors.New("服务器上找不到这封原信或身份不符，已保留本地邮件")
 )
 
 type popSession struct {
@@ -147,7 +148,85 @@ func (p *popSession) list() ([]popEntry, error) {
 	if err != nil || len(data) > popListLimit {
 		return nil, errPOPList
 	}
-	return parseUIDL(data)
+	entries, err := parseUIDL(data)
+	for i, e := range entries {
+		entries[i].uid = fmt.Sprintf("pop-%x", sha256.Sum256([]byte(p.namespace+e.uid)))
+	}
+	return entries, err
+}
+
+func (p *popSession) size(number string) (uint64, error) {
+	line, ok := p.command("LIST " + number)
+	parts := strings.Fields(line)
+	if !ok || len(parts) < 3 || parts[1] != number {
+		return 0, errPOPRead
+	}
+	size, err := strconv.ParseUint(parts[2], 10, 63)
+	if err != nil {
+		return 0, errPOPRead
+	}
+	return size, nil
+}
+
+func (p *popSession) retrieve(number string, limit int) ([]byte, error) {
+	if _, ok := p.command("RETR " + number); !ok {
+		return nil, errPOPRead
+	}
+	// LIST is advisory. Bound the response even if the server understates it.
+	limit = min(limit, popMessageLimit)
+	raw, err := io.ReadAll(io.LimitReader(p.DotReader(), int64(limit)+1))
+	if err != nil || len(raw) > limit {
+		return nil, errPOPRead
+	}
+	return raw, nil
+}
+
+// IsPOPID distinguishes received copies from local drafts and SMTP submissions.
+func IsPOPID(id string) bool {
+	digest, ok := strings.CutPrefix(id, "pop-")
+	return ok && len(digest) == 2*sha256.Size && strings.Trim(digest, "0123456789abcdef") == ""
+}
+
+// ReadOriginal is only used for an explicit reload. POP sequence numbers
+// expire on disconnect, so match the account-scoped UIDL in this session.
+func ReadOriginal(ctx context.Context, a Account, key, id string) (Message, error) {
+	if a.Protocol != "pop3" {
+		return Read(ctx, a, key, id)
+	}
+	if key != "inbox" || !IsPOPID(id) {
+		return Message{}, ErrPOPOriginal
+	}
+	p, err := connectPOP(ctx, a)
+	if err != nil {
+		return Message{}, err
+	}
+	defer p.close()
+	entries, err := p.list()
+	if err != nil {
+		return Message{}, err
+	}
+	i := slices.IndexFunc(entries, func(e popEntry) bool { return e.uid == id })
+	if i < 0 {
+		p.quit()
+		return Message{}, ErrPOPOriginal
+	}
+	number := strconv.Itoa(entries[i].number)
+	size, err := p.size(number)
+	if err != nil {
+		return Message{}, err
+	}
+	if size > popMessageLimit {
+		p.quit()
+		return Message{}, errors.New(popOversized)
+	}
+	raw, err := p.retrieve(number, popMessageLimit)
+	if err != nil {
+		return Message{}, err
+	}
+	p.quit()
+	m := Message{ID: id, Folder: "inbox"}
+	m.parsePOP(raw)
+	return m, nil
 }
 
 // FetchPOP downloads copies only. No operation marks messages for deletion.
@@ -169,10 +248,11 @@ func FetchPOPBatch(ctx context.Context, a Account, known map[string]bool, snapsh
 	if err != nil {
 		return nil, err
 	}
-	for i, e := range entries {
-		entries[i].uid = fmt.Sprintf("pop-%x", sha256.Sum256([]byte(p.namespace+e.uid)))
-		if snapshot != nil && !known[entries[i].uid] {
-			*snapshot = append(*snapshot, entries[i].uid)
+	if snapshot != nil {
+		for _, e := range entries {
+			if !known[e.uid] {
+				*snapshot = append(*snapshot, e.uid)
+			}
 		}
 	}
 	out := make([]Message, 0, min(len(entries), popBatchCount))
@@ -192,14 +272,9 @@ func FetchPOPBatch(ctx context.Context, a Account, known map[string]bool, snapsh
 			continue
 		}
 		number := strconv.Itoa(e.number)
-		line, ok := p.command("LIST " + number)
-		parts := strings.Fields(line)
-		if !ok || len(parts) < 3 || parts[1] != number {
-			return nil, errPOPRead
-		}
-		size, err := strconv.ParseUint(parts[2], 10, 63)
+		size, err := p.size(number)
 		if err != nil {
-			return nil, errPOPRead
+			return nil, err
 		}
 		m := Message{ID: id, Folder: "inbox", Unread: true, Date: received}
 		if size > popMessageLimit {
@@ -211,14 +286,9 @@ func FetchPOPBatch(ctx context.Context, a Account, known map[string]bool, snapsh
 		if size > uint64(left) {
 			break
 		}
-		if _, ok := p.command("RETR " + number); !ok {
-			return nil, errPOPRead
-		}
-		// LIST is advisory. Bound the response even if the server understates it.
-		limit := min(left, popMessageLimit)
-		raw, err := io.ReadAll(io.LimitReader(p.DotReader(), int64(limit)+1))
-		if err != nil || len(raw) > limit {
-			return nil, errPOPRead
+		raw, err := p.retrieve(number, left)
+		if err != nil {
+			return nil, err
 		}
 		left -= max(len(raw), int(size))
 		m.parsePOP(raw)

@@ -13,6 +13,10 @@ const messages = new Map(
     当前文件夹不支持此操作: "This action is unavailable for this folder.",
     "操作已取消，请刷新后重试": "Action canceled. Refresh and try again.",
     "无法打开独立阅读窗口，请重试": "Couldn’t open a separate reader. Try again.",
+    此链接无效或不受支持: "This link is invalid or unsupported.",
+    "无法打开链接，请检查默认浏览器": "Couldn’t open the link. Check your default browser.",
+    "服务器上找不到这封原信或身份不符，已保留本地邮件":
+      "The original is missing or doesn’t match. Your local copy is unchanged.",
     "无法导出邮件，请检查保存位置并重试": "Couldn’t export this email. Check the destination and try again.",
     // Connection and local storage
     "请插入有效的 PNG、JPEG、GIF 或 WebP 图片": "Choose a valid PNG, JPEG, GIF or WebP image.",

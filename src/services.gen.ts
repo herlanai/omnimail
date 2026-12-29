@@ -276,16 +276,20 @@ type Wire34 = {
 };
 
 type Wire35 = {
+  "url": string;
+};
+
+type Wire36 = {
   "email": string;
   "folder": string;
 };
 
-type Wire36 = {
+type Wire37 = {
   "count": number;
   "error": string;
 };
 
-type Wire37 = {
+type Wire38 = {
   "query": Wire28;
   "english": boolean;
   "plain"?: boolean;
@@ -293,47 +297,47 @@ type Wire37 = {
   "summary"?: string;
 };
 
-type Wire38 = {
+type Wire39 = {
   "job": string;
 };
 
-type Wire39 = {
+type Wire40 = {
   "job"?: string;
   "id": string;
   "warning": string;
   "error": string;
 };
 
-type Wire40 = {
+type Wire41 = {
   "draft": Wire15;
   "id"?: string;
   "messageId"?: string;
 };
 
-type Wire41 = {
+type Wire42 = {
   "body": string;
   "instruction": string;
   "mode": string;
   "english": boolean;
 };
 
-type Wire42 = {
+type Wire43 = {
   "body": string;
   "error": string;
 };
 
-type Wire43 = {
+type Wire44 = {
   "url": string;
   "name": string;
   "secret": string;
 };
 
-type Wire44 = {
+type Wire45 = {
   "email": string;
   "folder": string;
 };
 
-type Wire45 = {
+type Wire46 = {
   "email": string;
   "newCount": number;
   "latestId"?: string;
@@ -356,18 +360,19 @@ export type Services = {
   "mail.folder": { input: Wire29; output: Wire30 };
   "mail.list": { input: Wire28; output: Wire31 };
   "mail.move": { input: Wire33; output: Wire34 };
+  "mail.openLink": { input: Wire35; output: Wire3 };
   "mail.read": { input: Wire28; output: Wire31 };
-  "mail.readFolder": { input: Wire35; output: Wire36 };
-  "mail.reader": { input: Wire37; output: Wire3 };
-  "mail.receipt": { input: Wire38; output: Wire39 };
-  "mail.save": { input: Wire40; output: Wire18 };
-  "mail.send": { input: Wire22; output: Wire39 };
+  "mail.readFolder": { input: Wire36; output: Wire37 };
+  "mail.reader": { input: Wire38; output: Wire3 };
+  "mail.receipt": { input: Wire39; output: Wire40 };
+  "mail.save": { input: Wire41; output: Wire18 };
+  "mail.send": { input: Wire22; output: Wire40 };
   "mail.upload": { input: Wire26; output: Wire27 };
-  "mail.writing": { input: Wire41; output: Wire42 };
-  "model.configure": { input: Wire43; output: Wire3 };
+  "mail.writing": { input: Wire42; output: Wire43 };
+  "model.configure": { input: Wire44; output: Wire3 };
 };
 
 export type Events = {
-  "mail.outgoing": Wire44;
-  "mail.updated": Wire45;
+  "mail.outgoing": Wire45;
+  "mail.updated": Wire46;
 };

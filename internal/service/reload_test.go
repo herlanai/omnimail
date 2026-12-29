@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/herlanai/omnimail/internal/mailbox"
 )
@@ -82,6 +84,85 @@ func TestReloadRichBodyInCustomFolder(t *testing.T) {
 	})
 	if res.Error != "" || len(res.Messages) != 1 || res.Messages[0].Folder != custom || res.Messages[0].RichBody != rich || !res.Messages[0].Unread {
 		t.Fatal("custom folder lost its view, unread flag or reloaded HTML", res.Error)
+	}
+}
+
+func TestReloadPOPOriginalKeepsLocalCopy(t *testing.T) {
+	s, ctx := popService(t), t.Context()
+	custom := createMailFolder(t, s, popAddress, "Reports")
+	m := imapFixture(popAddress, "pop-"+strings.Repeat("a", 64))
+	m.Date, m.Starred = m.Date.UTC(), true
+	m.Attachments[0].Data = base64.StdEncoding.EncodeToString(make([]byte, 192<<10))
+	if err := s.changeMail(popAddress, []mailbox.Message{m}, nil, func(d *store) {
+		d.classify(popAddress, m.ID, custom)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.OnMail = func(MailUpdate) { t.Fatal("reloading a local copy fired a notification") }
+	q := MailQuery{Email: popAddress, ID: m.ID, Folder: custom, BodyFirst: true, Peek: true}
+	// Opening the offline copy must not connect to a POP server.
+	if res := s.readWith(ctx, q, nil); res.Error != "" || len(res.Messages) != 1 || res.Messages[0].RichBody != m.RichBody {
+		t.Fatal("expected the original offline copy", res.Error)
+	}
+	q.Reload, q.Peek = true, false
+	for _, view := range []string{custom, "starred", "junk", "trash"} {
+		if view == "junk" || view == "trash" {
+			from := m.Folder
+			if from == "inbox" {
+				from = custom
+			}
+			action(t, s, popAddress, from, m.ID, view)
+			m.Folder = view
+		}
+		q.Folder = view
+		rich := `<a href="https://example.org/` + view + `">Report</a>`
+		revision := s.read().revision[popAddress]
+		res := s.readWith(ctx, q, func(_ context.Context, a mailbox.Account, source, id string) (mailbox.Message, error) {
+			if a.Email != popAddress || a.Protocol != "pop3" || source != "inbox" || id != m.ID {
+				t.Fatal("attempted to access a local view on the server")
+			}
+			fresh := m
+			fresh.Folder, fresh.RichBody = "inbox", rich
+			fresh.Starred, fresh.Unread, fresh.Attachments = false, false, nil
+			fresh.Date = time.Time{} // The sender provided no Date header.
+			return fresh, nil
+		})
+		if res.Error != "" || len(res.Messages) != 1 || res.Messages[0].RichBody != rich || !res.Messages[0].AttachmentsDeferred || s.read().revision[popAddress] != revision {
+			t.Fatalf("reload failed in %s: %v", view, res.Error)
+		}
+		m.RichBody = rich
+		saved, err := s.cachedMessage(s.read(), popAddress, m.ID)
+		if err != nil || !reflect.DeepEqual(saved, m) {
+			t.Fatalf("reload changed fields besides the HTML fragment in %s: %v", view, err)
+		}
+	}
+}
+
+func TestReloadPOPRejectsReusedOrMissingOriginal(t *testing.T) {
+	s, ctx := popService(t), t.Context()
+	m := imapFixture(popAddress, "pop-"+strings.Repeat("b", 64))
+	m.Date = m.Date.UTC()
+	if err := s.changeMail(popAddress, []mailbox.Message{m}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	q := MailQuery{Email: popAddress, ID: m.ID, Folder: "inbox", Reload: true}
+	for _, alter := range []func(*mailbox.Message) error{
+		func(*mailbox.Message) error { return mailbox.ErrPOPOriginal },
+		func(m *mailbox.Message) error { m.Subject = "Other"; return nil },
+		func(m *mailbox.Message) error { m.From = "other@example.org"; return nil },
+		func(m *mailbox.Message) error { m.Body = "Unrelated"; return nil },
+		func(m *mailbox.Message) error { m.Date = m.Date.Add(time.Minute); return nil },
+	} {
+		res := s.readWith(ctx, q, func(context.Context, mailbox.Account, string, string) (mailbox.Message, error) {
+			fresh := m
+			fresh.RichBody = "<p>Wrong copy</p>"
+			err := alter(&fresh)
+			return fresh, err
+		})
+		saved, err := s.cachedMessage(s.read(), popAddress, m.ID)
+		if res.Error != mailbox.ErrPOPOriginal.Error() || err != nil || !reflect.DeepEqual(saved, m) {
+			t.Fatal("missing or conflicting UIDL altered the offline copy", res.Error, err)
+		}
 	}
 }
 

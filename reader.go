@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing/fstest"
@@ -77,6 +81,10 @@ func launchReader(ctx context.Context, r ReaderInput) error {
 		if value, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
+	}
+	if runtime.GOOS == "linux" {
+		// OmniGo uses xdg-open or gio; do not inherit a project-specific PATH.
+		cmd.Env = append(cmd.Env, "PATH=/usr/local/bin:/usr/bin:/bin")
 	}
 	return startReader(ctx, cmd, r)
 }
@@ -152,7 +160,7 @@ func runReader() error {
 		Window: mailWindow(omnigo.WindowOptions{
 			URL: path, Width: 820, Height: 760, MinWidth: 420, MinHeight: 340,
 		}),
-		Registrations: []omnigo.Registration{omnigo.Route("GET "+path, page)},
+		Registrations: []omnigo.Registration{omnigo.Route("GET "+path, page), omnigo.Route("POST "+path, page)},
 		OnReady:       func(*omnigo.Application) { _, _ = os.Stdout.Write([]byte("1")) },
 	})
 }
@@ -304,7 +312,9 @@ func reflowReaderNode(n *html.Node, cells map[*html.Node]bool) bool {
 	if n.DataAtom == atom.Table {
 		cells = make(map[*html.Node]bool)
 	}
-	visible := n.DataAtom == atom.Img || n.DataAtom == atom.Hr
+	// An otherwise blank layout cell may be the destination of a contents link.
+	visible := n.DataAtom == atom.Img || n.DataAtom == atom.Hr ||
+		slices.ContainsFunc(n.Attr, func(a html.Attribute) bool { return a.Key == "data-reader-anchor" })
 	for child := range n.ChildNodes() {
 		if reflowReaderNode(child, cells) {
 			visible = true
@@ -321,22 +331,172 @@ func reflowReaderNode(n *html.Node, cells map[*html.Node]bool) bool {
 	return visible
 }
 
+// Each external link is an explicit submit control, with an opaque key bound
+// to this page. Neither loading the document nor following a fragment can
+// launch a browser. No script or sender-supplied form is needed.
+type readerLinks map[string]string
+
+func (links readerLinks) button(n *html.Node, raw string) {
+	key := rand.Text()
+	links[key] = raw
+	n.Data, n.DataAtom = "button", atom.Button
+	n.Attr = append(n.Attr,
+		html.Attribute{Key: "class", Val: "reader-link"},
+		html.Attribute{Key: "role", Val: "link"},
+		html.Attribute{Key: "type", Val: "submit"},
+		html.Attribute{Key: "form", Val: "reader-open"},
+		html.Attribute{Key: "name", Val: "link"},
+		html.Attribute{Key: "value", Val: key},
+		html.Attribute{Key: "title", Val: raw},
+	)
+}
+
+func readerAnchor(name string) string {
+	return "reader-section-" + base64.RawURLEncoding.EncodeToString([]byte(name))
+}
+
+func (links readerLinks) formatted(markup template.HTML) template.HTML {
+	if !strings.Contains(string(markup), "<a ") && !strings.Contains(string(markup), "://") {
+		return markup
+	}
+	nodes, err := html.ParseFragment(strings.NewReader(string(markup)), &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body})
+	if err != nil {
+		return ""
+	}
+	doc := &html.Node{Type: html.DocumentNode}
+	for _, node := range nodes {
+		doc.AppendChild(node)
+	}
+	for n := range doc.Descendants() {
+		if n.Type == html.TextNode {
+			links.linkText(n)
+			continue
+		}
+		var external string
+		for i, attr := range n.Attr {
+			switch attr.Key {
+			case "data-reader-anchor":
+				n.Attr[i] = html.Attribute{Key: "id", Val: readerAnchor(attr.Val)}
+			case "href":
+				if strings.HasPrefix(attr.Val, "#") {
+					name, _ := url.PathUnescape(attr.Val[1:])
+					n.Attr[i].Val = "#" + readerAnchor(name)
+				} else {
+					external = attr.Val
+				}
+			}
+		}
+		if external != "" {
+			n.Attr = slices.DeleteFunc(n.Attr, func(a html.Attribute) bool { return a.Key == "href" })
+			links.button(n, external)
+		}
+	}
+	return renderReaderBody(doc)
+}
+
+var readerURL = regexp.MustCompile(`(?i)https?://[^\s\p{Z}<>"'\x00-\x1f]+`)
+
+func (links readerLinks) linkText(n *html.Node) {
+	text := n.Data
+	if len(text) > 256<<10 || !strings.Contains(text, "://") {
+		return
+	}
+	for p := range n.Ancestors() {
+		switch p.DataAtom {
+		case atom.Button, atom.A, atom.Code, atom.Pre:
+			return
+		}
+	}
+	// Insert before the current node so traversal never revisits link labels.
+	offset := 0
+	for _, loc := range readerURL.FindAllStringIndex(text, max(0, 16000-len(links))) {
+		start := loc[0]
+		// Leave quoted HTML attribute examples in a plain message literal.
+		if start >= 2 && text[start-2] == '=' && (text[start-1] == '"' || text[start-1] == '\'') {
+			continue
+		}
+		raw := strings.TrimRight(text[start:loc[1]], ".,;:!?)，。；：！？）")
+		if !mailbox.IsWebLink(raw) {
+			continue
+		}
+		if start > offset {
+			n.Parent.InsertBefore(&html.Node{Type: html.TextNode, Data: text[offset:start]}, n)
+		}
+		button := &html.Node{Type: html.ElementNode}
+		links.button(button, raw)
+		button.AppendChild(&html.Node{Type: html.TextNode, Data: raw})
+		n.Parent.InsertBefore(button, n)
+		offset = start + len(raw)
+	}
+	n.Data = text[offset:]
+}
+
+func (links readerLinks) plain(text string) template.HTML {
+	doc := &html.Node{Type: html.DocumentNode}
+	n := &html.Node{Type: html.TextNode, Data: text}
+	doc.AppendChild(n)
+	links.linkText(n)
+	return renderReaderBody(doc)
+}
+
+func renderReaderBody(doc *html.Node) template.HTML {
+	var out strings.Builder
+	if err := html.Render(&out, doc); err != nil {
+		return ""
+	}
+	return template.HTML(out.String())
+}
+
 func readerPage(r ReaderInput) (http.Handler, error) {
+	return readerPageWith(r, openMailLink)
+}
+
+func readerPageWith(r ReaderInput, open func(context.Context, LinkInput) service.Status) (http.Handler, error) {
+	links := readerLinks{}
 	data := struct {
 		ReaderInput
-		Formatted template.HTML
-	}{r, readerFragment(r)}
+		Formatted, Plain     template.HTML
+		HasLinks, OpenFailed bool
+	}{ReaderInput: r, Formatted: links.formatted(readerFragment(r))}
+	if data.Formatted == "" {
+		data.Plain = links.plain(r.Body)
+	}
+	data.HasLinks = len(links) > 0
 	var buf bytes.Buffer
 	if err := readerTemplate.Execute(&buf, data); err != nil {
 		return nil, errReader
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write(buf.Bytes())
+		switch req.Method {
+		case http.MethodGet, http.MethodHead:
+			_, _ = w.Write(buf.Bytes())
+		case http.MethodPost:
+			req.Body = http.MaxBytesReader(w, req.Body, 256)
+			site := req.Header.Get("Sec-Fetch-Site")
+			if (site != "" && site != "same-origin") || req.ParseForm() != nil || len(req.PostForm) != 1 || len(req.PostForm["link"]) != 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			raw, ok := links[req.PostForm.Get("link")]
+			if !ok {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			if result := open(req.Context(), LinkInput{URL: raw}); result.Error != "" {
+				failed := data
+				failed.OpenFailed = true
+				_ = readerTemplate.Execute(w, failed)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent) // Keep the reader and its scroll position.
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
 	}), nil
 }
 
@@ -363,7 +523,7 @@ body { margin:0; height:100vh; display:flex; flex-direction:column; overflow:hid
   background:radial-gradient(ellipse at 50% 34%, light-dark(#ffffff4d, #ffffff04), transparent 75%), color-mix(in srgb,var(--glaze) 42%,var(--base));
   color:var(--ink); font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased; -webkit-user-select:text; user-select:text; overflow-wrap:anywhere }
-[data-omnigo-drag] { flex:none; height:max(var(--omnigo-titlebar-height, 44px), var(--omnigo-titlebar-controls-bottom, 31px));
+[data-omnigo-drag] { flex:none; height:max(48px, var(--omnigo-titlebar-height, 44px), var(--omnigo-titlebar-controls-bottom, 31px));
   -webkit-user-select:none; user-select:none }
 main { flex:1; min-height:0; overflow:auto; padding:10px clamp(16px,4.5vw,40px) 40px }
 article { max-width:760px; margin:auto; border-radius:26px; padding:clamp(22px,5.5vw,48px);
@@ -395,7 +555,12 @@ article > hr { margin:0; border:0; height:1px; background:var(--line); box-shado
 .formatted { margin-top:26px; overflow:auto; font-size:16px; line-height:1.5; unicode-bidi:isolate }
 .formatted:has([style*="color:"]) { color-scheme:light; color:#202124; background:#fff }
 .formatted :is(table,div,figure,img) { max-width:100% }
+.formatted table { font:inherit; color:inherit }
 .formatted table[role="presentation"] { border-spacing:0 }
+.reader-link { appearance:none; display:inline; margin:0; padding:0; border:0; background:none; color:LinkText;
+  max-width:100%; font:inherit; letter-spacing:inherit; text-align:inherit; white-space:inherit;
+  text-decoration:underline; cursor:pointer; overflow-wrap:anywhere }
+.reader-link:focus-visible { outline:2px solid Highlight; outline-offset:2px }
 .formatted :is(td,th) { overflow-wrap:anywhere }
 .formatted img { height:auto }
 .formatted pre { white-space:pre-wrap }
@@ -425,8 +590,10 @@ article > hr { margin:0; border:0; height:1px; background:var(--line); box-shado
 </head>
 <body>
 <div data-omnigo-drag aria-hidden="true"></div>
+{{if .HasLinks}}<form hidden id="reader-open" method="post"></form>{{end}}
 <main>
 <article>
+{{if .OpenFailed}}<p role="alert">{{if .English}}Could not open the link. Check your default browser.{{else}}无法打开链接，请检查默认浏览器{{end}}</p>{{end}}
 <header>
 <h1 dir="auto">{{if .Subject}}{{.Subject}}{{else if .English}}No subject{{else}}无主题{{end}}</h1>
 <div class="stamp" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round">
@@ -446,7 +613,7 @@ article > hr { margin:0; border:0; height:1px; background:var(--line); box-shado
 </details>
 {{end -}}
 {{if .Formatted}}<div class="formatted{{if .Reflow}} reflow{{end}}">{{.Formatted}}</div>{{else}}
-<div class="message">{{if .Body}}{{.Body}}{{else if .English}}(No plain text to display){{else}}（没有可显示的纯文本内容）{{end}}</div>
+<div class="message">{{if .Plain}}{{.Plain}}{{else if .English}}(No plain text to display){{else}}（没有可显示的纯文本内容）{{end}}</div>
 {{end}}
 </article>
 </main>

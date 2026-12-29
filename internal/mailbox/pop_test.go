@@ -127,6 +127,42 @@ func TestPOPVerifyAndFetch(t *testing.T) {
 	}
 }
 
+func TestPOPReadOriginalMatchesOnlyRequestedUIDL(t *testing.T) {
+	ctx := t.Context()
+	const html = "+OK\r\nFrom: Example <sender@example.org>\r\nSubject: Report\r\nContent-Type: text/html\r\n\r\n" +
+		"<a href=\"https://example.org/report\">Read report</a><script>unsafe</script>\r\n."
+	quit := exchange{"QUIT", "+OK"}
+	list := exchange{"UIDL", "+OK\r\n1 stable\r\n."}
+	a := testPOP(t, false,
+		authenticated(list, exchange{"LIST 1", "+OK 1 2048"}, exchange{"RETR 1", html}, quit),
+		authenticated(exchange{"UIDL", "+OK\r\n3 latest\r\n2 stable\r\n1 reused\r\n."},
+			exchange{"LIST 2", "+OK 2 2048"}, exchange{"RETR 2", html}, quit),
+		authenticated(exchange{"UIDL", "+OK\r\n1 reused\r\n."}, quit),
+		authenticated(exchange{"UIDL", "+OK\r\n1 stable\r\n2 stable\r\n."}),
+		authenticated(list, exchange{"LIST 1", "+OK 1 10485761"}, quit),
+		authenticated(list, quit),
+	)
+	rows, err := FetchPOP(ctx, a, nil)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("failed to seed POP mailbox", err)
+	}
+	id := rows[0].ID
+	m, err := ReadOriginal(ctx, a, "inbox", id)
+	if err != nil || !m.Full || m.ID != id || m.Body != rows[0].Body || !strings.Contains(m.RichBody, "https://example.org/report") || strings.Contains(m.RichBody, "unsafe") {
+		t.Fatalf("failed to recover the requested message: %+v, %v", m, err)
+	}
+	for _, want := range []string{ErrPOPOriginal.Error(), errPOPList.Error(), popOversized} {
+		if _, err = ReadOriginal(ctx, a, "inbox", id); err == nil || err.Error() != want {
+			t.Fatalf("expected %q, got %v", want, err)
+		}
+	}
+	other := a
+	other.Email = "another@example.org"
+	if _, err := ReadOriginal(ctx, other, "inbox", id); !errors.Is(err, ErrPOPOriginal) {
+		t.Fatal("POP ID crossed account boundaries", err)
+	}
+}
+
 func TestPOPTLSAndAuthenticationFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name             string

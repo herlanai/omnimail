@@ -1,10 +1,12 @@
 import { useMemo } from "react"
 import { useLocale } from "./locale"
 import { applyReaderStyles } from "./reader-styles"
+import { appendLinks, bindReaderLinks, readerLink } from "./reader-links"
+import { call, getError } from "./api"
 import "./reader-html.css"
 
 const tags = new Set(
-  "article section header footer div p span br hr h1 h2 h3 h4 h5 h6 b strong i em s strike del u small mark sub sup center abbr pre code kbd blockquote ol ul li dl dt dd table caption thead tbody tfoot tr td th figure figcaption".split(
+  "a article section header footer div p span br hr h1 h2 h3 h4 h5 h6 b strong i em s strike del u small mark sub sup center abbr pre code kbd blockquote ol ul li dl dt dd table caption colgroup col thead tbody tfoot tr td th figure figcaption".split(
     " ",
   ),
 )
@@ -23,7 +25,8 @@ export function imageType(data: string) {
 
 function hasContent(cell: HTMLTableCellElement) {
   return (
-    !!cell.querySelector("img, hr, .reader-table") ||
+    cell.hasAttribute("data-reader-anchor") ||
+    !!cell.querySelector("img, hr, .reader-table, [data-reader-anchor]") ||
     /[^\s\u200b-\u200d\u2060\ufeff]/u.test(cell.textContent ?? "")
   )
 }
@@ -111,7 +114,7 @@ function removeRepeatedPreview(fragment: DocumentFragment) {
 }
 
 // The server sends a cleaned, read-only fragment. Parse it in an inert template,
-// then build fresh elements. No source nodes, selectors, events or URLs enter the UI.
+// then build fresh elements. No source nodes, events or unvalidated URLs enter the UI.
 export function formattedBody(source: string | undefined, dark: boolean, reflow = false) {
   if (!source || source.length > 2 * 1024 * 1024) return null
   const template = document.createElement("template")
@@ -123,7 +126,10 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
     for (const node of parent.childNodes) {
       if (--remaining < 0) return false
       if (node.nodeType === Node.TEXT_NODE) {
-        into.append(node.textContent ?? "")
+        const text = node.textContent ?? ""
+        if (!node.parentElement?.closest("a, code, pre") && /https?:\/\//i.test(text))
+          remaining -= appendLinks(into, text, remaining)
+        else into.append(text)
         continue
       }
       if (!(node instanceof HTMLElement)) continue
@@ -146,6 +152,7 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
           const img = document.createElement("img")
           img.src = src
           img.alt = alt
+          if (node.dataset.readerAnchor) img.dataset.readerAnchor = node.dataset.readerAnchor
           img.decoding = "async"
           img.referrerPolicy = "no-referrer"
           const width = Number(node.getAttribute("width"))
@@ -159,8 +166,17 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
         if (!render(node, into, depth + 1)) return false
         continue
       }
-      const el = document.createElement(tag)
+      const el =
+        tag === "a"
+          ? (readerLink(node.getAttribute("href")?.trim() ?? "") ?? document.createElement("span"))
+          : document.createElement(tag)
+      const anchor = node.dataset.readerAnchor
+      if (anchor && anchor.length <= 512) el.dataset.readerAnchor = anchor
       if (node.dir === "rtl" || node.dir === "ltr" || node.dir === "auto") el.dir = node.dir
+      if (tag === "col" || tag === "colgroup") {
+        const span = Number(node.getAttribute("span"))
+        if (Number.isInteger(span) && span > 1 && span <= 64) el.setAttribute("span", String(span))
+      }
       if (tag === "td" || tag === "th") {
         for (const attr of ["rowspan", "colspan"]) {
           const n = Number(node.getAttribute(attr))
@@ -191,36 +207,12 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
   removeRepeatedPreview(fragment)
   // Colored HTML assumes the browser's light canvas unless a sender sets
   // its own colors. Do not invert one half of a foreground/background pair.
-  if (reflow || (dark && fragment.querySelector('[style*="color:"]'))) {
-    const paper = document.createElement("div")
-    paper.className = reflow ? "reader-reflow" : "reader-paper"
-    paper.append(fragment)
-    fragment.append(paper)
-  }
+  const paper = document.createElement("div")
+  paper.className = reflow ? "reader-reflow" : "reader-original"
+  if (!reflow && dark && fragment.querySelector('[style*="color:"]')) paper.classList.add("reader-paper")
+  paper.append(fragment)
+  fragment.append(paper)
   return fragment.textContent?.trim() || fragment.querySelector("img") ? fragment : null
-}
-
-function appendLinks(parent: HTMLElement, text: string) {
-  let offset = 0
-  for (const match of text.matchAll(/https?:\/\/[^\s<>"'\u0000-\u001f]+/gi)) {
-    if (match[0].length > 2048 || /[\\\u202a-\u202e\u2066-\u2069]/.test(match[0])) continue
-    const url = match[0].replace(/[.,;:!?)，。；：！？）]+$/u, "")
-    try {
-      const dest = new URL(url)
-      if (dest.username || dest.password) continue
-      const link = document.createElement("a")
-      link.href = dest.href
-      link.textContent = url
-      link.target = "_blank"
-      link.rel = "noopener noreferrer nofollow"
-      link.referrerPolicy = "no-referrer"
-      parent.append(text.slice(offset, match.index), link)
-      offset = match.index + url.length
-    } catch {
-      // Malformed URLs stay literal.
-    }
-  }
-  parent.append(text.slice(offset))
 }
 
 export function plainBody(text: string) {
@@ -240,15 +232,35 @@ export function plainBody(text: string) {
   return fragment
 }
 
-export function ReaderBody({ rich, text }: { rich: DocumentFragment | null; text: string }) {
+export function ReaderBody({
+  rich,
+  text,
+  desktop,
+  onError,
+}: {
+  rich: DocumentFragment | null
+  text: string
+  desktop: boolean
+  onError: (message: string) => void
+}) {
   const { t } = useLocale()
   const fallback = text || t("（没有可显示的纯文本内容）", "(No plain text to display)")
   const mount = useMemo(() => {
     const fragment = rich || plainBody(fallback)
     return (el: HTMLElement | null) => {
-      if (el) el.replaceChildren(fragment.cloneNode(true))
+      if (!el) return
+      el.replaceChildren(fragment.cloneNode(true))
+      return bindReaderLinks(
+        el,
+        desktop
+          ? (url) => {
+              onError("")
+              void call("mail.openLink", { url }).catch((e) => onError(getError(e)))
+            }
+          : undefined,
+      )
     }
-  }, [rich, fallback])
+  }, [rich, fallback, desktop, onError])
   return (
     <article
       ref={mount}

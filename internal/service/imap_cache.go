@@ -121,12 +121,13 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 	return nil
 }
 
-// A previous sanitizer may have discarded styles that cannot be recovered from
-// SQLite. Only an explicit reload of an existing IMAP message may fetch them.
+// A previous sanitizer may have discarded styles or links that cannot be
+// recovered from SQLite. Only an explicit reload may fetch the original.
 func (s *Service) reloadRichBody(ctx context.Context, d store, a Account, q MailQuery, read imapReader) (mailbox.Message, error) {
 	email, source := a.Email, d.sourceFolder(a.Email, q.Folder)
 	server, ok := d.Servers[email]
-	if q.Cached || a.Local || !ok || protocol(server) != "imap" {
+	pop := protocol(server) == "pop3"
+	if q.Cached || a.Local || !ok || !pop && protocol(server) != "imap" {
 		return mailbox.Message{}, errors.New(invalidAction)
 	}
 	if d.cacheFailed[email] {
@@ -136,11 +137,20 @@ func (s *Service) reloadRichBody(ctx context.Context, d store, a Account, q Mail
 	if source == "" || i < 0 || !d.Messages[email][i].Full {
 		return mailbox.Message{}, errors.New(staleMessage)
 	}
+	storedFolder := d.Messages[email][i].Folder
+	if pop {
+		// POP3 has only one remote maildrop. Junk, Trash, stars and custom
+		// folders are local views. Drafts and submitted copies have no UIDL.
+		if !mailbox.IsPOPID(q.ID) || storedFolder != "inbox" && storedFolder != "junk" && storedFolder != "trash" {
+			return mailbox.Message{}, errors.New(invalidAction)
+		}
+		source = "inbox"
+	}
 	server, err := s.credentials(ctx, d, email)
 	if err != nil {
 		return mailbox.Message{}, err
 	}
-	// mailbox.Read uses BODY.PEEK and verifies the scoped UID and UIDVALIDITY.
+	// ReadOriginal verifies the scoped IMAP UID or POP3 UIDL.
 	remote, err := read(ctx, server, source, q.ID)
 	if err != nil {
 		return mailbox.Message{}, err
@@ -177,8 +187,11 @@ func (s *Service) reloadRichBody(ctx context.Context, d store, a Account, q Mail
 		get = db.GetBody
 	}
 	m, err := get(q.ID)
-	if err != nil || !m.Full || m.Folder != source || !now.inView(email, q.Folder, m) {
+	if err != nil || !m.Full || m.Folder != storedFolder || !now.inView(email, q.Folder, m) {
 		return mailbox.Message{}, errors.New(staleMessage)
+	}
+	if pop && !samePOPOriginal(m, remote) {
+		return mailbox.Message{}, mailbox.ErrPOPOriginal
 	}
 	if err := ctx.Err(); err != nil {
 		return mailbox.Message{}, err

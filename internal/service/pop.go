@@ -20,6 +20,15 @@ func samePOP(before, after store, email string) bool {
 		sameIncoming(before.Servers[email], after.Servers[email])
 }
 
+// Reject reused UIDLs if the original headers or visible body disagree. A
+// missing Date header was replaced by the receipt time on the first download.
+func samePOPOriginal(cached, remote mailbox.Message) bool {
+	return (cached.From != "" || cached.Subject != "" || cached.Body != "") &&
+		cached.From == remote.From && cached.FromName == remote.FromName && cached.To == remote.To && cached.Cc == remote.Cc && cached.Bcc == remote.Bcc &&
+		cached.Subject == remote.Subject && cached.Body == remote.Body &&
+		(remote.Date.IsZero() || remote.Date.Equal(cached.Date))
+}
+
 func (s *Service) downloadPOP(ctx context.Context, d store, email string, fetch popFetcher, sync *inboxSync) error {
 	server, err := s.credentials(ctx, d, email)
 	if err != nil {

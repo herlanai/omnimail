@@ -63,6 +63,10 @@ func writeRichAttributes(out *strings.Builder, n *html.Node, rules, cellPadding 
 				continue
 			}
 			addReaderStyle(&style, attr.Key, value)
+		case "border":
+			if n.Data == "table" && attr.Val == "0" {
+				addReaderStyle(&style, "border", "0")
+			}
 		case "cellspacing":
 			if n.Data == "table" {
 				addReaderStyle(&style, "border-spacing", readerPixels(attr.Val))
@@ -70,6 +74,10 @@ func writeRichAttributes(out *strings.Builder, n *html.Node, rules, cellPadding 
 		case "dir":
 			if attr.Val == "rtl" || attr.Val == "ltr" || attr.Val == "auto" {
 				out.WriteString(` dir="` + attr.Val + `"`)
+			}
+		case "span":
+			if span, err := strconv.Atoi(attr.Val); err == nil && span > 1 && span <= 64 && (n.Data == "col" || n.Data == "colgroup") {
+				out.WriteString(` span="` + strconv.Itoa(span) + `"`)
 			}
 		case "colspan", "rowspan":
 			span, err := strconv.Atoi(attr.Val)
@@ -136,7 +144,8 @@ func addReaderStyle(style *strings.Builder, key, value string) {
 // Full-value patterns exclude URLs, CSS escapes, comments, custom properties,
 // hidden/positioned content and external font loading.
 const readerColorValue = `(?:#[a-f0-9]{3,4}|#[a-f0-9]{6}|#[a-f0-9]{8}|rgba?\([0-9., %/]{5,40}\)|black|white|gray|grey|red|green|blue|navy|teal|orange|purple|transparent)`
-const readerGap = `(?:0|[0-9]{1,2}px)`
+const readerGap = `(?:0|[0-9]{1,2}(?:\.[0-9]{1,2})?px)`
+const readerRadius = `(?:0|[0-9]{1,4}px|(?:[0-9]{1,2}|100)%)`
 
 var (
 	readerColor   = regexp.MustCompile("^" + readerColorValue + "$")
@@ -146,12 +155,13 @@ var (
 	readerMargins = regexp.MustCompile(`^(?:auto|` + readerGap + `)(?: (?:auto|` + readerGap + `)){0,3}$`)
 	readerStyles  = map[string]*regexp.Regexp{
 		"color":            readerColor,
+		"display":          regexp.MustCompile(`^(?:inline-block|inline|block)$`),
 		"background-color": readerColor,
-		"font-size":        regexp.MustCompile(`^(?:(?:[1-3][0-9]|4[0-8])px|(?:[89]|1[0-9]|2[0-9])pt)$`),
+		"font-size":        regexp.MustCompile(`^(?:(?:[89]|[1-5][0-9]|6[0-4])(?:\.[0-9]{1,2})?px|(?:[89]|1[0-9]|2[0-9])pt)$`),
 		"font-style":       regexp.MustCompile(`^(?:normal|italic|oblique)$`),
-		"font-weight":      regexp.MustCompile(`^(?:[1-9]00|normal|bold|bolder|lighter)$`),
+		"font-weight":      regexp.MustCompile(`^(?:[1-9][0-9]{2}|normal|bold|bolder|lighter)$`),
 		"font-family":      regexp.MustCompile(`^(?:arial|helvetica|helvetica neue|verdana|georgia|tahoma|times new roman|courier new|roboto|segoe ui|calibri|pingfang sc|microsoft yahei|sans-serif|serif|monospace|system-ui|-apple-system)$`),
-		"line-height":      regexp.MustCompile(`^(?:normal|[12](?:\.[0-9]{1,2})?|[1-6][0-9]px|[12][0-9]{2}%)$`),
+		"line-height":      regexp.MustCompile(`^(?:normal|[12](?:\.[0-9]{1,2})?(?:em)?|[1-6][0-9](?:\.[0-9]{1,2})?px|[12][0-9]{2}%)$`),
 		"letter-spacing":   regexp.MustCompile(`^(?:normal|0|-?[0-3](?:\.[0-9]{1,2})?px)$`),
 		"text-decoration":  regexp.MustCompile(`^(?:none|underline|line-through)$`),
 		"text-align":       regexp.MustCompile(`^(?:left|center|right|justify|start|end)$`),
@@ -165,7 +175,7 @@ var (
 		"margin-top": readerMargins, "margin-bottom": readerMargins,
 		"border": readerBorder, "border-top": readerBorder, "border-bottom": readerBorder,
 		"border-left": readerBorder, "border-right": readerBorder,
-		"border-radius":   readerSpace,
+		"border-radius":   regexp.MustCompile("^" + readerRadius + "(?: " + readerRadius + "){0,3}$"),
 		"border-collapse": regexp.MustCompile(`^(?:collapse|separate)$`),
 		"border-spacing":  regexp.MustCompile("^" + readerGap + "(?: " + readerGap + ")?$"),
 		"table-layout":    regexp.MustCompile(`^(?:auto|fixed)$`),

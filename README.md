@@ -105,7 +105,7 @@ Choose **Summary → Summarize** to display a collapsible summary between the se
 
 Choose **Translate message** for an English or Simplified Chinese translation alongside the original. The reading toolbar also lets you reply, forward, mark a message as read or unread, or open a read-only copy in a separate window using the current layout or plain text. Use the star next to the subject to flag a message, or choose **Edit draft** to resume writing.
 
-Sidebar badges count unread messages in each folder across all cached pages of the selected account. Inbox excludes Subscriptions and Promotions. Drafts shows the total number of saved drafts. Zero counts stay hidden.
+Sidebar badges count unread messages in each folder across all cached pages of the selected account. Inbox excludes Subscriptions, Promotions and custom folders. Drafts shows the total number of saved drafts. Zero counts stay hidden.
 
 Opening a message clears its unread dot and updates the folder count. List previews leave unread flags alone. OmniMail syncs the change with IMAP in the background. If the update fails, both the dot and count return and you can retry with **Mark as read**.
 
@@ -119,7 +119,9 @@ Use the arrows to read the previous or next message in the current results. Expa
 
 Under **Settings → Mail accounts → Message layout**, **Original** preserves the sender’s colors, columns and spacing where supported. This is the default. Choose **Reflow** to remove background colors, use the app’s typography and fit the text to the reading pane. Both modes keep data tables and embedded images. The choice applies across accounts without changing stored messages. Remote images and scripts stay blocked.
 
-If an older IMAP message is missing styles, switch to **Original** and choose **More actions → Reload original formatting**. OmniMail refreshes just that message’s formatting and keeps the cached copy if the request fails.
+Click a web link or linked button to open it in your default browser on desktop or in a new tab on the web. Links to sections of the current message scroll within the reader. Reading a message never follows these links automatically.
+
+If an older cached message is missing styles or links, choose **More actions → Reload original formatting and links**. For IMAP messages and identifiable POP3 deliveries, OmniMail retrieves just that message and refreshes only its formatting and links. The local copy stays intact if the original is missing or cannot be verified.
 
 **New mail.** While OmniMail runs, it monitors each connected Inbox independently. IMAP uses IDLE where available and otherwise checks about every 30 seconds. POP3 checks every five minutes. The first sync establishes a baseline without alerting you about old messages. Later unread arrivals in the primary Inbox update the list and unread count.
 

@@ -21,7 +21,7 @@ type MailQuery struct {
 	Cached    bool   `json:"cached,omitempty"`
 	Peek      bool   `json:"peek,omitempty"`
 	BodyFirst bool   `json:"bodyFirst,omitempty"`
-	Reload    bool   `json:"reload,omitempty"` // mail.read only: refresh the cached IMAP rendering without changing flags.
+	Reload    bool   `json:"reload,omitempty"` // mail.read only: refresh the cached rendering without changing flags.
 }
 type MailResult struct {
 	Download string            `json:"download,omitempty"`
@@ -107,6 +107,9 @@ func (s *Service) listWith(ctx context.Context, r MailQuery, fetch popFetcher, i
 }
 
 func (s *Service) Read(ctx context.Context, r MailQuery) MailResult {
+	if r.Reload {
+		return s.readWith(ctx, r, mailbox.ReadOriginal)
+	}
 	return s.readWith(ctx, r, mailbox.Read)
 }
 
