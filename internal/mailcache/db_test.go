@@ -120,6 +120,32 @@ func TestOwnerIsolationAndFileLifecycle(t *testing.T) {
 	matchMessage(t, b, m2)
 }
 
+func TestUpdateRichBodyOnlyTouchesExistingFullMessage(t *testing.T) {
+	db := openCache(t, t.TempDir(), "owner")
+	full, other := example("one"), example("two")
+	preview := mailbox.Message{ID: "preview", Folder: "inbox", Date: full.Date}
+	if err := db.Apply([]mailbox.Message{full, other, preview}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.POP().Apply([]mailbox.Message{full}, nil); err != nil {
+		t.Fatal(err)
+	}
+	updated := full
+	updated.RichBody = "<p style=\"background-color:navy;color:white\">Body</p>"
+	if err := db.UpdateRichBody(full.ID, updated.RichBody); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"missing", preview.ID} {
+		if err := db.UpdateRichBody(id, updated.RichBody); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("unexpected update for %s: %v", id, err)
+		}
+	}
+	matchMessage(t, db, updated)
+	matchMessage(t, db, preview)
+	matchMessage(t, db, other)
+	matchMessage(t, db.POP(), full)
+}
+
 func TestListAndFlagUpdates(t *testing.T) {
 	db := openCache(t, t.TempDir(), "owner")
 	full := example("message-1")

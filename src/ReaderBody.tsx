@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 import { useLocale } from "./locale"
+import { applyReaderStyles } from "./reader-styles"
 import "./reader-html.css"
 
 const tags = new Set(
@@ -35,6 +36,27 @@ function layoutTable(table: HTMLTableElement) {
   )
 }
 
+function reflowTable(table: HTMLTableElement) {
+  const rows = Array.from(table.rows)
+  // Keep related columns aligned, e.g. departure and arrival times below
+  // their respective labels. Stacking those rows would change their meaning.
+  if (rows.filter((row) => row.cells.length > 1).length >= 2) {
+    table.classList.add("reader-columns")
+    return
+  }
+  table.classList.add("reader-stack")
+  for (const row of rows) {
+    for (const cell of Array.from(row.cells)) {
+      if (
+        !/[^\s\u200b-\u200d\u2060\ufeff]/u.test(cell.textContent ?? "") &&
+        !cell.querySelector("img, hr, .reader-table")
+      )
+        cell.remove()
+    }
+    if (!row.cells.length) row.remove()
+  }
+}
+
 // v0.2.8 stripped the hidden styles but kept the preview text. Only remove
 // a standalone leading copy that is repeated in the newsletter itself.
 function removeRepeatedPreview(fragment: DocumentFragment) {
@@ -59,11 +81,9 @@ function removeRepeatedPreview(fragment: DocumentFragment) {
     range.deleteContents()
 }
 
-const layoutParts = new Set(["table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption"])
-
 // The server sends a cleaned, read-only fragment. Parse it in an inert template,
 // then build fresh elements. No source nodes, selectors, events or URLs enter the UI.
-export function formattedBody(source: string | undefined, dark: boolean) {
+export function formattedBody(source: string | undefined, dark: boolean, reflow = false) {
   if (!source || source.length > 2 * 1024 * 1024) return null
   const template = document.createElement("template")
   template.innerHTML = source
@@ -101,6 +121,7 @@ export function formattedBody(source: string | undefined, dark: boolean) {
           img.referrerPolicy = "no-referrer"
           const width = Number(node.getAttribute("width"))
           if (width > 0 && width <= 2000) img.width = width
+          if (!reflow) applyReaderStyles(node, img)
           into.append(img)
         } else if (alt) into.append(alt)
         continue
@@ -110,58 +131,23 @@ export function formattedBody(source: string | undefined, dark: boolean) {
         continue
       }
       const layout = tag === "table" ? layoutTable(node as HTMLTableElement) : inLayout
-      const part = layout && layoutParts.has(tag)
-      const el = document.createElement(part ? "div" : tag)
-      if (part) {
-        if (tag === "table") el.className = "reader-layout"
-        if (tag === "tr") el.className = "reader-layout-row"
-        if (tag === "td" || tag === "th") el.className = "reader-layout-cell"
+      const el = document.createElement(tag)
+      if (layout && tag === "table") {
+        el.className = "reader-layout"
+        el.setAttribute("role", "presentation")
       }
+      if (layout && tag === "tr") el.className = "reader-layout-row"
+      if (layout && (tag === "td" || tag === "th")) el.className = "reader-layout-cell"
       if (node.dir === "rtl" || node.dir === "ltr" || node.dir === "auto") el.dir = node.dir
-      if (!layout && (tag === "td" || tag === "th")) {
+      if (tag === "td" || tag === "th") {
         for (const attr of ["rowspan", "colspan"]) {
           const n = Number(node.getAttribute(attr))
           if (Number.isInteger(n) && n > 1 && n <= 64) el.setAttribute(attr, String(n))
         }
       }
-      if (!dark) {
-        const color = /^(?:[a-z]+|#[a-f\d]{3,8}|rgba?\([\d., %/]+\))$/i
-        if (color.test(style.color)) el.style.color = style.color
-        if (color.test(style.backgroundColor)) el.style.backgroundColor = style.backgroundColor
-      }
-      if (/^(left|right|center|justify|start|end)$/.test(style.textAlign))
-        el.style.textAlign = style.textAlign
-      if (/^(normal|bold|[1-9]00)$/.test(style.fontWeight)) el.style.fontWeight = style.fontWeight
-      if (style.fontStyle === "italic") el.style.fontStyle = "italic"
-      if (/^(top|middle|bottom|baseline|sub|super)$/.test(style.verticalAlign))
-        el.style.verticalAlign = style.verticalAlign
-      if (/^(sans-serif|serif|monospace)$/.test(style.fontFamily)) el.style.fontFamily = style.fontFamily
-      if (/^(pre-wrap|pre-line|pre)$/.test(style.whiteSpace)) el.style.whiteSpace = "pre-wrap"
-      // Structural wrappers must not stack four sets of desktop gutters
-      // around the same article. Keep bounded spacing on the content itself.
-      const shell =
-        part &&
-        (tag !== "td" || (node.childElementCount === 1 && node.firstElementChild?.localName === "table"))
-      for (const property of ["margin", "padding", "borderRadius"] as const) {
-        const value = style[property]
-        if (!/^\d{1,2}px(?: \d{1,2}px){0,3}$/.test(value)) continue
-        if (property === "borderRadius") el.style.borderRadius = value
-        else if (!shell)
-          el.style[property] = value.replace(
-            /\d+px/g,
-            (size) => `min(${Math.min(22, parseInt(size))}px, 4cqi)`,
-          )
-      }
-      if (/^(underline|line-through)$/.test(style.textDecorationLine))
-        el.style.textDecorationLine = style.textDecorationLine
-      if (/^\d{1,2}px$/.test(style.fontSize)) {
-        const size = parseInt(style.fontSize)
-        if (size >= 22) {
-          el.style.fontSize = "clamp(18px, 3.4cqi, 22px)"
-          el.style.lineHeight = "1.35"
-        } else el.style.fontSize = Math.max(12, Math.min(16, size)) + "px"
-      }
       if (!render(node, el, depth + 1, layout)) return false
+      if (!reflow) applyReaderStyles(node, el)
+      else if (layout && el instanceof HTMLTableElement) reflowTable(el)
       if (tag === "table" && !layout) {
         const scroller = document.createElement("div")
         scroller.className = "reader-table"
@@ -173,6 +159,14 @@ export function formattedBody(source: string | undefined, dark: boolean) {
   }
   if (!render(template.content, fragment, 0)) return null
   removeRepeatedPreview(fragment)
+  // Colored HTML assumes the browser's light canvas unless a sender sets
+  // its own colors. Do not invert one half of a foreground/background pair.
+  if (reflow || (dark && fragment.querySelector('[style*="color:"]'))) {
+    const paper = document.createElement("div")
+    paper.className = reflow ? "reader-reflow" : "reader-paper"
+    paper.append(fragment)
+    fragment.append(paper)
+  }
   return fragment.textContent?.trim() || fragment.querySelector("img") ? fragment : null
 }
 

@@ -1,50 +1,118 @@
-/* Size the email against the reading column, including split view. */
+/* Shared by the split reader and the browser's separate reading window. */
 .reader-body.reader-formatted {
   container-type: inline-size;
   min-width: 0;
-}
-
-.reader-formatted .reader-layout {
-  max-width: 100%;
-  margin-inline: auto;
-  text-align: start;
-  line-height: 1.68;
+  line-height: 1.55;
   letter-spacing: normal;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 
-.reader-formatted .reader-layout-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5em 1em;
+.reader-formatted .reader-paper {
+  background: white;
+  color: #222;
+  color-scheme: light;
+  --ce-muted: #5d5d5d;
+  --ce-well: #f4f4f4;
+  --ce-line: #0002;
 }
 
-.reader-formatted .reader-layout-cell {
-  flex: 1 1 auto;
-  min-width: 0;
+.reader-formatted :where(div, center, figure, pre, blockquote, img, table) {
+  box-sizing: border-box;
   max-width: 100%;
 }
 
+/* Presentation tables are structural. Keep native column sizing, rowspans
+   and shared column boundaries without adding the data grid's borders. */
+.reader-formatted table.reader-layout {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+}
+
+.reader-formatted .reader-layout-cell {
+  padding: 0;
+  border: 0;
+  font-weight: inherit;
+  vertical-align: middle;
+}
+
+.reader-formatted .reader-table {
+  container-type: inline-size;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: break-word;
+}
+
 .reader-formatted .reader-layout :is(h1, h2, h3, h4, h5, h6) {
-  font-size: 16px;
-  line-height: 1.35;
-  letter-spacing: -0.02em;
-  font-weight: 660;
-  margin: 1em 0 0.55em;
+  line-height: 1.3;
+  margin: 0.7em 0 0.45em;
 }
 
-.reader-formatted .reader-layout h1 {
-  font-size: clamp(18px, 3.4cqi, 22px);
-}
-
-.reader-formatted .reader-layout h2 {
-  font-size: clamp(17px, 3cqi, 19px);
+.reader-formatted h1 {
+  text-indent: 0;
+  letter-spacing: normal;
 }
 
 .reader-formatted .reader-layout :is(h1, h2, h3, p):first-child {
   margin-top: 0;
 }
 
-.reader-formatted .reader-layout :is(figure, pre, blockquote) {
+/* Reflow only presentation tables. A nested data table stays a grid. */
+.reader-reflow {
+  line-height: 1.75;
+}
+
+.reader-reflow
+  :is(
+    .reader-stack,
+    .reader-stack > :is(thead, tbody, tfoot),
+    .reader-stack > * > tr,
+    .reader-stack > * > tr > :is(th, td)
+  ) {
+  display: block;
+  width: auto;
   max-width: 100%;
+  text-align: start;
+}
+
+.reader-stack > * > tr + tr,
+.reader-stack > * > tr > :is(th, td) + :is(th, td) {
+  margin-top: 0.8em;
+}
+
+.reader-reflow .reader-columns {
+  table-layout: fixed;
+}
+
+.reader-columns > * > tr + tr > .reader-layout-cell {
+  padding-top: 0.5em;
+}
+
+.reader-reflow .reader-table table {
+  width: 100%;
+}
+
+.reader-reflow mark {
+  color: inherit;
+  background: none;
+  font-weight: 600;
+}
+
+.reader-reflow center {
+  text-align: start;
+}
+
+.reader-formatted .reader-reflow h1 {
+  font-size: clamp(19px, 3.5cqi, 23px);
+  letter-spacing: -0.015em;
+}
+
+.reader-formatted .reader-reflow h2 {
+  font-size: clamp(17px, 3cqi, 20px);
 }

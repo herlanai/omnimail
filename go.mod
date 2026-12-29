@@ -8,7 +8,7 @@ require (
 	github.com/emersion/go-message v0.18.2
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0
-	github.com/herlanai/omnigo v0.1.18
+	github.com/herlanai/omnigo v0.1.20
 	github.com/herlanai/omnix v0.1.8
 	github.com/zalando/go-keyring v0.2.6
 	golang.org/x/image v0.47.0
@@ -40,5 +40,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/herlanai/omnigo => ../omnigo

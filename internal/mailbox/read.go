@@ -47,7 +47,7 @@ func lookupUID(id string) (imap.UID, error) {
 
 // List returns the newest messages first. Previews never set the Seen flag.
 func List(ctx context.Context, a Account, key string, limit int) ([]Message, error) {
-	items, _, err := list(ctx, a, key, limit, nil)
+	items, _, err := list(ctx, a, key, limit, nil, nil)
 	return items, err
 }
 
@@ -64,15 +64,19 @@ func ListWithCursor(ctx context.Context, a Account, key string, limit int, known
 	if known == nil {
 		known = map[string]Message{} // nil is reserved for the summary-only List.
 	}
-	return list(ctx, a, key, limit, known)
+	return list(ctx, a, key, limit, known, nil)
 }
 
-func list(ctx context.Context, a Account, key string, limit int, known map[string]Message) ([]Message, InboxCursor, error) {
+func list(ctx context.Context, a Account, key string, limit int, known map[string]Message, batch *BodyBatch) ([]Message, InboxCursor, error) {
 	s, err := connect(ctx, a)
 	if err != nil {
 		return nil, InboxCursor{}, err
 	}
-	defer s.close()
+	if batch == nil {
+		defer s.close()
+	} else {
+		batch.session = s
+	}
 	f, err := s.open(key, true)
 	if err != nil {
 		return nil, InboxCursor{}, err
@@ -104,7 +108,7 @@ func list(ctx context.Context, a Account, key string, limit int, known map[strin
 		}
 		set = imap.UIDSetNum(ids[max(0, len(ids)-limit):]...)
 	}
-	items, err := s.fetch(f, set, false, known)
+	items, err := s.fetch(f, set, previewBytes, known, batch)
 	if err != nil {
 		return nil, InboxCursor{}, err
 	}
@@ -132,7 +136,7 @@ func Read(ctx context.Context, a Account, key, id string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	items, err := s.fetch(f, imap.UIDSetNum(uid), true, nil)
+	items, err := s.fetch(f, imap.UIDSetNum(uid), readBytes, nil, nil)
 	if err != nil {
 		return Message{}, err
 	}
@@ -142,11 +146,8 @@ func Read(ctx context.Context, a Account, key, id string) (Message, error) {
 	return items[0], nil
 }
 
-func (s *session) fetch(f folder, set imap.NumSet, full bool, known map[string]Message) ([]Message, error) {
-	size := int64(previewBytes)
-	if full {
-		size = readBytes
-	}
+func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]Message, batch *BodyBatch) ([]Message, error) {
+	full := size != previewBytes
 	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: size}}
 	options := &imap.FetchOptions{
 		UID: true, Flags: true, Envelope: true, InternalDate: true, RFC822Size: true,
@@ -190,17 +191,18 @@ func (s *session) fetch(f folder, set imap.NumSet, full bool, known map[string]M
 			m.From, m.FromName = e.From[0].Addr(), e.From[0].Name
 		}
 		m.To, m.Cc, m.Bcc = addresses(e.To), addresses(e.Cc), addresses(e.Bcc)
-		if cached, ok := known[m.ID]; ok {
-			m.Preview = cached.Preview
-			out = append(out, m)
-			continue
-		}
+		cached, hit := known[m.ID]
 		raw := row.FindBodySection(section)
-		if raw == nil {
+		if !hit && raw == nil {
 			continue // Expunged between the envelope fetch and UID FETCH.
 		}
 		complete := row.RFC822Size > 0 && row.RFC822Size == int64(len(raw))
-		if full || known != nil && complete {
+		if batch != nil && full && (!complete || batch.sizes[m.ID] != row.RFC822Size) {
+			continue // The scoped ID, advertised size and fetched length must all match.
+		}
+		if hit {
+			m.Preview = cached.Preview
+		} else if full || known != nil && complete {
 			m.parseContent(raw, true)
 			m.Full = complete && m.Warning == "" && f.UIDValidity != 0
 			if f.key != "drafts" || !isOwnDraft(e.MessageID) {
@@ -212,6 +214,9 @@ func (s *session) fetch(f folder, set imap.NumSet, full bool, known map[string]M
 			}
 		} else {
 			m.Preview = preview(plainBody(raw))
+		}
+		if batch != nil && !full && len(out) < batchWindow && !cached.Full && !m.Full && m.Warning == "" {
+			batch.consider(f, m.ID, row.UID, row.RFC822Size)
 		}
 		out = append(out, m)
 	}

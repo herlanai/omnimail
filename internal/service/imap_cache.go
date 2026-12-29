@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/herlanai/omnimail/internal/mailbox"
 )
@@ -31,8 +32,14 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 		limit = 100
 	}
 	var fresh []mailbox.Message
+	var batch *mailbox.BodyBatch
 	if list == nil {
-		fresh, sync.cursor, err = mailbox.ListWithCursor(ctx, server, source, limit, known)
+		fresh, sync.cursor, batch, err = mailbox.ListForReading(ctx, server, source, limit, known)
+		defer func() {
+			if batch != nil {
+				batch.Close()
+			}
+		}()
 	} else {
 		fresh, err = list(ctx, server, source, limit, known)
 	}
@@ -86,7 +93,79 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 	if err != nil {
 		return errors.New(diskError)
 	}
+	if batch != nil && s.startBodyWarmup(now, email, source, batch) {
+		batch = nil // The worker now owns the list connection.
+	}
 	return nil
+}
+
+// A previous sanitizer may have discarded styles that cannot be recovered from
+// SQLite. Only an explicit reload of an existing IMAP message may fetch them.
+func (s *Service) reloadRichBody(ctx context.Context, d store, a Account, q MailQuery, read imapReader) (mailbox.Message, error) {
+	email, source := a.Email, physicalFolder(q.Folder)
+	server, ok := d.Servers[email]
+	if q.Cached || a.Local || !ok || protocol(server) != "imap" {
+		return mailbox.Message{}, errors.New(invalidAction)
+	}
+	if d.cacheFailed[email] {
+		return mailbox.Message{}, errors.New(cacheError)
+	}
+	i := d.localIndex(email, q.Folder, q.ID)
+	if source == "" || i < 0 || !d.Messages[email][i].Full {
+		return mailbox.Message{}, errors.New(staleMessage)
+	}
+	server, err := s.credentials(ctx, d, email)
+	if err != nil {
+		return mailbox.Message{}, err
+	}
+	// mailbox.Read uses BODY.PEEK and verifies the scoped UID and UIDVALIDITY.
+	remote, err := read(ctx, server, source, q.ID)
+	if err != nil {
+		return mailbox.Message{}, err
+	}
+	if remote.ID != q.ID || remote.Folder != source {
+		return mailbox.Message{}, errors.New(staleMessage)
+	}
+	if !remote.Full || remote.Warning != "" || remote.AttachmentsDeferred || strings.TrimSpace(remote.RichBody) == "" {
+		return mailbox.Message{}, errors.New("邮件内容无法解析，请在原邮箱查看")
+	}
+
+	// Re-read the latest cache row after network I/O so concurrent flag edits
+	// win. The fragment isn't in the summary index or the delivery checkpoint.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.data
+	if !sameAccount(d, now, email) {
+		return mailbox.Message{}, errors.New(missingAccount)
+	}
+	if now.cacheFailed[email] {
+		return mailbox.Message{}, errors.New(cacheError)
+	}
+	i = now.localIndex(email, q.Folder, q.ID)
+	if i < 0 || !now.Messages[email][i].Full {
+		return mailbox.Message{}, errors.New(staleMessage)
+	}
+	db, err := s.openCache(now, email)
+	if err != nil {
+		return mailbox.Message{}, errors.New(cacheError)
+	}
+	defer db.Close()
+	get := db.Get
+	if q.BodyFirst {
+		get = db.GetBody
+	}
+	m, err := get(q.ID)
+	if err != nil || !m.Full || m.Folder != source || !now.inView(email, q.Folder, m) {
+		return mailbox.Message{}, errors.New(staleMessage)
+	}
+	if err := ctx.Err(); err != nil {
+		return mailbox.Message{}, err
+	}
+	if err := db.UpdateRichBody(q.ID, remote.RichBody); err != nil {
+		return mailbox.Message{}, errors.New(diskError)
+	}
+	m.RichBody = remote.RichBody
+	return m, nil
 }
 
 // A cache hit does not need credentials, a network connection, or the lock
@@ -100,17 +179,34 @@ func (s *Service) message(ctx context.Context, d store, a Account, q MailQuery, 
 		return mailbox.Message{}, errors.New(cacheError)
 	}
 	i := d.localIndex(a.Email, q.Folder, q.ID)
+	if i >= 0 && !d.Messages[a.Email][i].Full && !d.localMail(a) && !q.Cached {
+		// A list connection may already be returning this UID. Check again
+		// even if its worker finished just before we looked up the batch.
+		s.warming.wait(ctx, bodyKey(d, a.Email, source), q.ID)
+		now := s.read()
+		if !sameAccount(d, now, a.Email) {
+			return mailbox.Message{}, errors.New(missingAccount)
+		}
+		d = now
+		i = d.localIndex(a.Email, q.Folder, q.ID)
+		if i < 0 {
+			return mailbox.Message{}, errors.New(staleMessage)
+		}
+	}
 	if i >= 0 && d.Messages[a.Email][i].Full {
-		m, err := s.cachedMessage(d, a.Email, q.ID)
+		m, err := s.cachedContent(d, a.Email, q.ID, q.BodyFirst)
 		if err == nil {
 			if !d.inView(a.Email, q.Folder, m) {
 				return mailbox.Message{}, errors.New(staleMessage)
 			}
 			return m, nil
 		}
-		if d.localMail(a) {
+		if d.localMail(a) || q.Cached {
 			return m, err
 		}
+	}
+	if q.Cached {
+		return mailbox.Message{}, errors.New(staleMessage)
 	}
 	if d.localMail(a) {
 		if i >= 0 {
@@ -118,6 +214,43 @@ func (s *Service) message(ctx context.Context, d store, a Account, q MailQuery, 
 		}
 		return mailbox.Message{}, errors.New(staleMessage)
 	}
+	// Two rapid opens, a preview window and a forward can all need the
+	// same uncached UID. Only one connection should fetch it.
+	key := struct {
+		folder bodyFolder
+		id     string
+	}{bodyKey(d, a.Email, source), q.ID}
+	call := &bodyCall{done: make(chan struct{})}
+	if value, loaded := s.inflight.LoadOrStore(key, call); loaded {
+		other := value.(*bodyCall)
+		select {
+		case <-ctx.Done():
+			return mailbox.Message{}, ctx.Err()
+		case <-other.done:
+			if other.err != nil {
+				return mailbox.Message{}, other.err
+			}
+			now := s.read()
+			if !sameAccount(d, now, a.Email) {
+				return mailbox.Message{}, errors.New(missingAccount)
+			}
+			q.Cached = true
+			return s.message(ctx, now, a, q, read)
+		}
+	}
+	defer s.inflight.Delete(key)
+	defer close(call.done)
+	m, err := s.fetchBody(ctx, d, a, q, source, read)
+	call.err = err
+	return m, err
+}
+
+type bodyCall struct {
+	done chan struct{}
+	err  error
+}
+
+func (s *Service) fetchBody(ctx context.Context, d store, a Account, q MailQuery, source string, read imapReader) (mailbox.Message, error) {
 	server, err := s.credentials(ctx, d, a.Email)
 	if err != nil {
 		return mailbox.Message{}, err

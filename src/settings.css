@@ -23,7 +23,7 @@ dialog.ce-modal.settings {
 .settings .account-row .ce-icon {
   color: var(--ce-muted);
 }
-.settings .language-setting,
+.settings .choice-setting,
 .settings .notification-setting,
 .settings .provider-summary,
 .settings .settings-hint {
@@ -32,17 +32,24 @@ dialog.ce-modal.settings {
   gap: 10px;
   font-size: 13px;
 }
-.settings .language-setting {
+.settings .choice-setting {
   justify-content: space-between;
-  border-top: 1px solid var(--ce-line);
-  padding: 16px 2px 0;
+  padding-inline: 2px;
 }
-.settings .language-setting .ce-selector {
+.settings .language-setting {
+  border-top: 1px solid var(--ce-line);
+  padding-top: 16px;
+}
+.settings .choice-setting .ce-selector {
   width: min(75%, 296px);
 }
-.settings .language-setting .ce-selector button {
+.settings .choice-setting .ce-selector button {
   padding: 0 5px;
   font-size: 13px;
+}
+.settings .layout-setting small {
+  display: block;
+  margin: 7px 2px 0;
 }
 .settings .notification-setting {
   justify-content: space-between;
@@ -76,6 +83,7 @@ dialog.ce-modal.settings {
   font-weight: 630;
 }
 .settings .provider-summary small,
+.settings .layout-setting small,
 .settings .settings-hint {
   color: var(--ce-muted);
   font-size: 12px;
@@ -303,11 +311,11 @@ dialog.ce-modal.settings.account-settings {
     gap: 14px;
     padding: 18px;
   }
-  .settings .language-setting {
+  .settings .choice-setting {
     flex-direction: column;
     align-items: stretch;
   }
-  .settings .language-setting .ce-selector {
+  .settings .choice-setting .ce-selector {
     width: 100%;
   }
   .settings .provider-summary {

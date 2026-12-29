@@ -1,18 +1,19 @@
 {
   "name": "omnimail",
-  "version": "0.2.12",
+  "version": "0.2.20",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "dev": "node scripts/dev.mjs",
+    "prepare": "node scripts/omnigo.mjs",
+    "dev": "node scripts/omnigo.mjs && node scripts/dev.mjs",
     "contracts": "go run . -contracts",
-    "build": "vite build && tsc --noEmit",
+    "build": "node scripts/omnigo.mjs && vite build && tsc --noEmit",
     "preview": "go run . -web",
     "start": "go run .",
     "icon": "sips -z 128 128 assets/app-icon.png --out assets/mark.png",
     "package": "pnpm icon && pnpm build && bash scripts/package.sh",
-    "check": "tsc --noEmit && go test ./...",
+    "check": "node scripts/omnigo.mjs && tsc --noEmit && go test ./...",
     "test": "pnpm build && playwright test"
   },
   "dependencies": {

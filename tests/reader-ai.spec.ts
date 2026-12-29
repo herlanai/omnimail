@@ -36,7 +36,7 @@ async function read(
         json.result.model = options.offline
           ? { url: "", name: "", key: false }
           : { url: "https://example.invalid/v1", name: "Preview model", key: false }
-      } else if (!options.offline) {
+      } else if (!options.offline && params.id === "in-0") {
         Object.assign(json.result.messages[0], {
           body: options.body ?? original,
           subject: "Re: 设计评审",
@@ -155,6 +155,132 @@ test("forwarding a reply keeps original content out of custom writing", async ({
   expect(writes).toEqual([])
 })
 
+test("summarizing a scrolled message puts its summary after the headers and before the body", async ({
+  page,
+}, info) => {
+  const text = "陈思远建议明天下午评审新版首页，重点讨论导航交互和移动端布局。请确认方便的时间。"
+  const body = [
+    "你好，",
+    "新版首页的设计我看过了，整体方向很好。明天下午方便一起过一遍导航交互和移动端布局吗？",
+    "导航里最常用的入口建议保留在第一层。移动端可以优先展示最近访问的项目，再列出全部分类。",
+    "请告诉我你方便的时间，我会发会议邀请。下面附上各页的详细评审记录。",
+    ...Array.from({ length: 24 }, (_, i) => `第 ${i + 1} 页 · 请核对窄屏下的标题换行和按钮间距。`),
+  ].join("\n\n")
+  const { open, dialog, requests, writes } = await read(page, {
+    body,
+    respond: async () => ({ body: text, error: "" }),
+  })
+  const scroll = page.locator(".reader-scroll")
+  const card = scroll.getByRole("region", { name: "AI 摘要" })
+  const heading = scroll.locator(".reading-head")
+  await expect(heading).toContainText("设计评审")
+  await scroll.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  await expect(heading).not.toBeInViewport()
+  await open.click()
+  await dialog.getByRole("radio", { name: "摘要" }).click()
+  await dialog.getByRole("button", { name: "生成摘要" }).click()
+  await expect(dialog).toBeHidden()
+  await expect(card).toContainText(text)
+  await expect(card).toBeInViewport({ ratio: 1 })
+  await expect(scroll.locator(".reading > hr + .reader-summary + article")).toHaveCount(1)
+  const divider = (await scroll.locator(".reading > hr").boundingBox())!
+  const box = (await card.boundingBox())!
+  expect(box.y).toBeGreaterThan(divider.y + divider.height)
+  expect(box.y + box.height).toBeLessThanOrEqual((await scroll.getByRole("article").boundingBox())!.y)
+  await expect(scroll.getByRole("article")).not.toContainText(text)
+  await page.screenshot({ path: info.outputPath("ai-summary.png"), animations: "disabled" })
+
+  await card.getByRole("button", { name: "收起摘要" }).click()
+  await expect(card.getByText(text)).toBeHidden()
+  await card.getByRole("button", { name: "展开摘要" }).click()
+  await expect(card.getByText(text)).toBeVisible()
+  const popup = page.waitForEvent("popup")
+  await page.getByRole("button", { name: "独立窗口" }).click()
+  const separate = await popup
+  await expect(separate.locator("h2")).toContainText("设计评审")
+  await expect(separate.locator("h2 + p + details[open] p")).toHaveText(text)
+  await expect(separate.locator("details + div")).toContainText("你好")
+  await separate.close()
+  await page.getByRole("button", { name: "下一封" }).click()
+  await expect(heading).toContainText("周五的产品评审会")
+  await expect(card).toHaveCount(0)
+  await page.getByRole("button", { name: "上一封" }).click()
+  await expect(heading).toContainText("设计评审")
+  await expect(card).toContainText(text)
+  expect(requests).toEqual([{ mode: "summarize", body, english: false, instruction: "" }])
+  expect(writes).toEqual([])
+})
+
+test("cancelled summaries cannot replace a newer result or dismiss a reopened assistant", async ({
+  page,
+}) => {
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let attempt = 0
+  const { open, dialog, requests } = await read(page, {
+    respond: async () => {
+      if (++attempt === 1) {
+        await pending
+        return { body: "已取消的旧摘要", error: "" }
+      }
+      return { body: "最新摘要", error: "" }
+    },
+  })
+  for (let i = 0; i < 2; i++) {
+    await open.click()
+    await dialog.getByRole("radio", { name: "摘要" }).click()
+    await dialog.getByRole("button", { name: "生成摘要" }).click()
+    await expect.poll(() => requests.length).toBe(i + 1)
+    if (i === 0) await dialog.getByRole("button", { name: "取消" }).click()
+    await expect(dialog).toBeHidden()
+  }
+  const card = page.getByRole("region", { name: "AI 摘要" })
+  await expect(card).toContainText("最新摘要")
+  await open.click()
+  const completed = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/omniweb/v1/call") &&
+      response.request().postDataJSON()?.method === "mail.writing",
+  )
+  release()
+  await (await completed).finished()
+  await dialog.getByRole("radio", { name: "摘要" }).click()
+  await expect(dialog.getByRole("region", { name: "摘要" })).toContainText("最新摘要")
+  await dialog.getByRole("button", { name: "关闭" }).click()
+  await expect(card).toContainText("最新摘要")
+})
+
+test("a failed regeneration preserves the last summary and a retry replaces it", async ({ page }) => {
+  const first = "明天下午评审新版首页。"
+  const revised = "请确认明天下午的评审时间。"
+  const results = [
+    { body: first, error: "" },
+    { body: "", error: "模型暂时不可用" },
+    { body: revised, error: "" },
+  ]
+  const { open, dialog, requests, writes } = await read(page, { respond: async () => results.shift()! })
+  const card = page.locator(".reader-scroll").getByRole("region", { name: "AI 摘要" })
+  for (const [index, button] of ["生成摘要", "重新生成", "重新生成"].entries()) {
+    await open.click()
+    await dialog.getByRole("radio", { name: "摘要" }).click()
+    await dialog.getByRole("button", { name: button }).click()
+    if (index === 1) {
+      await expect(dialog.getByRole("alert")).toContainText("模型暂时不可用")
+      await dialog.getByRole("button", { name: "关闭" }).click()
+    }
+    await expect(dialog).toBeHidden()
+    await expect(card).toHaveCount(1)
+    await expect(card).toContainText(index === 2 ? revised : first)
+  }
+  await expect(card).not.toContainText(first)
+  expect(requests).toEqual(
+    Array(3).fill({ mode: "summarize", body: original, english: false, instruction: "" }),
+  )
+  expect(writes).toEqual([])
+})
+
 test.describe("English reader tools", () => {
   test.use({ locale: "en-US" })
   test("AI reply needs no instructions and cancel keeps the empty reply", async ({ page }) => {
@@ -176,26 +302,33 @@ test.describe("English reader tools", () => {
     await expect(open).toBeInViewport()
     await open.click()
     await dialog.getByRole("textbox", { name: "Reply instructions" }).fill("Private notes")
-    for (const [tab, button, mode, expected] of [
-      ["Summary", "Summarize", "summarize", summary],
-      ["Action items", "Find action items", "actions", actions],
-    ]) {
-      await dialog.getByRole("radio", { name: tab }).click()
-      await dialog.getByRole("button", { name: button }).click()
-      await expect(dialog.getByRole("region", { name: tab })).toContainText(expected)
-      expect(requests.at(-1)).toEqual({ mode, body: original, english: true, instruction: "" })
-      await dialog.getByRole("button", { name: "Copy", exact: true }).click()
-      await expect(dialog.getByRole("button", { name: "Copied" })).toBeVisible()
-      expect(await page.evaluate(() => sessionStorage.getItem("readerCopy"))).toBe(expected)
-    }
+    await dialog.getByRole("radio", { name: "Action items" }).click()
+    await dialog.getByRole("button", { name: "Find action items" }).click()
+    await expect(dialog.getByRole("region", { name: "Action items" })).toContainText(actions)
+    await dialog.getByRole("button", { name: "Copy", exact: true }).click()
+    await expect(dialog.getByRole("button", { name: "Copied" })).toBeVisible()
+    expect(await page.evaluate(() => sessionStorage.getItem("readerCopy"))).toBe(actions)
     await expect(dialog.getByRole("button", { name: "Regenerate" })).toBeInViewport()
     expect(await dialog.locator(".ce-modal-body").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true,
     )
     await page.screenshot({ path: info.outputPath("ai-actions-mobile.png"), animations: "disabled" })
     await dialog.getByRole("radio", { name: "Summary" }).click()
-    await expect(dialog.getByRole("region", { name: "Summary" })).toContainText(summary)
-    expect(requests).toHaveLength(2)
+    await dialog.getByRole("button", { name: "Summarize" }).click()
+    await expect(dialog).toBeHidden()
+    const card = page.locator(".reader-scroll").getByRole("region", { name: "AI summary" })
+    await expect(page.locator(".reading > hr + .reader-summary + article")).toHaveCount(1)
+    await expect(card).toContainText(summary)
+    await expect(card).toBeInViewport({ ratio: 1 })
+    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath("ai-summary-mobile.png"), animations: "disabled" })
+    await card.getByRole("button", { name: "Copy", exact: true }).click()
+    await expect(card.getByRole("button", { name: "Copied" })).toBeVisible()
+    expect(await page.evaluate(() => sessionStorage.getItem("readerCopy"))).toBe(summary)
+    expect(requests).toEqual([
+      { mode: "actions", body: original, english: true, instruction: "" },
+      { mode: "summarize", body: original, english: true, instruction: "" },
+    ])
     expect(writes).toEqual([])
   })
 })

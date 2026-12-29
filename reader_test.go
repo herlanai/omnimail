@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/herlanai/omnigo"
+	"github.com/herlanai/omnimail/internal/mailbox"
+	"github.com/herlanai/omnimail/internal/service"
 	"golang.org/x/net/html"
 )
 
@@ -116,6 +118,186 @@ func TestReaderSnapshotAndPage(t *testing.T) {
 	for _, value := range []string{src.Subject, src.From, src.To, src.Date, src.Body} {
 		if !strings.Contains(text.String(), value) {
 			t.Fatal("escaped reader text was changed or truncated")
+		}
+	}
+}
+
+func TestReaderSummaryBetweenHeadersAndBody(t *testing.T) {
+	const summary = "Review & reply\n</p></details><script>bad()</script>"
+	msg := mailbox.Message{Subject: "Trip", Body: "Plain message", RichBody: "<p>Formatted message</p>"}
+	for _, tc := range []struct {
+		request ReaderRequest
+		label   string
+		body    string
+	}{
+		{ReaderRequest{Summary: summary, Plain: true}, "AI 摘要", "Plain message"},
+		{ReaderRequest{Summary: summary, English: true, Reflow: true}, "AI summary", "Formatted message"},
+		{ReaderRequest{Summary: " \n "}, "", "Formatted message"},
+	} {
+		r := readerSnapshot(tc.request, msg, service.Prefs{Dark: tc.request.English})
+		if r.Body != msg.Body || (!tc.request.Plain && r.RichBody != msg.RichBody) {
+			t.Fatal("summary changed message content")
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := readSnapshot(strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := readerPage(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		page.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/reader/test", nil))
+		content := rec.Body.String()
+		headers, rest, ok := strings.Cut(content, "<hr>")
+		if !ok || !strings.Contains(headers, "</dl>") || strings.Contains(headers, "<details") {
+			t.Fatal("summary must follow the message headers and divider")
+		}
+		panel, body, ok := strings.Cut(rest, `<div class="`)
+		if !ok || !strings.Contains(body, tc.body) || strings.Contains(body, "Review") {
+			t.Fatal("expected the original message after the summary")
+		}
+		if tc.label == "" {
+			if strings.Contains(content, "<details") || strings.Contains(string(raw), `"summary"`) {
+				t.Fatal("empty summary created a panel or crossed the pipe")
+			}
+			continue
+		}
+		for _, want := range []string{`<details class="ai-summary" open>`, tc.label + "</summary>", html.EscapeString(summary), "</details>"} {
+			if !strings.Contains(panel, want) {
+				t.Errorf("missing summary content %q between the divider and the message", want)
+			}
+		}
+		if strings.Contains(content, "<script") || strings.Count(content, "</details>") != 1 {
+			t.Fatal("summary escaped its text container")
+		}
+	}
+}
+
+const readerPixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cCisAAAAASUVORK5CYII="
+
+func TestReaderPreservesSanitizedLayout(t *testing.T) {
+	const source = `<table role="presentation" width="600" bgcolor="#eee"><tr>
+	<td width="180" style="background:#193557;color:white;padding:12px">Weekly</td>
+	<td style="text-align:center"><img alt="cover" src="` + readerPixel + `"></td></tr></table>`
+	const untrusted = `<script>bad()</script><iframe src="https://bad.invalid/"></iframe>
+	<a href="javascript:bad()">Read</a><img src="https://bad.invalid/track" onerror="bad()">
+	<div style="background-image:url(https://bad.invalid)">Thanks</div>`
+	m := mailbox.Message{
+		HTML: source + untrusted, Body: "Plain fallback", Bcc: "hidden@example.invalid",
+		Attachments: []mailbox.Attachment{{Name: "private.bin", Data: "YWJj"}},
+	}
+	snapshot := readerSnapshot(ReaderRequest{}, m, service.Prefs{Dark: true})
+	raw, err := json.Marshal(snapshot)
+	if err != nil || !strings.Contains(snapshot.RichBody, "Weekly") ||
+		strings.Contains(string(raw), "bad.invalid") || strings.Contains(string(raw), "hidden@example.invalid") || strings.Contains(string(raw), "private.bin") {
+		t.Fatal("local draft snapshot exposed private data or lost the formatted body")
+	}
+	// A reader process cannot assume it received an authentic parent snapshot.
+	snapshot.RichBody += untrusted
+	page, err := readerPage(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	page.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/reader/test", nil))
+	policy := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(policy, "default-src 'none'") || !strings.Contains(policy, "img-src data:;") || strings.Contains(policy, "script-src") {
+		t.Fatalf("unexpected reader resource policy %q", policy)
+	}
+	content := rec.Body.String()
+	for _, want := range []string{`data-dark="true"`, `<table role="presentation"`, "width:600px", "width:180px", "background-color:#193557", "color:white", "text-align:center", "padding:12px", "Weekly", readerPixel} {
+		if !strings.Contains(content, want) {
+			t.Errorf("missing formatted content %q", want)
+		}
+	}
+	for _, reject := range []string{"Plain fallback", "bad.invalid", "bad()", "<script", "<iframe", "onerror", "javascript:"} {
+		if strings.Contains(content, reject) {
+			t.Errorf("unexpected reader content %q", reject)
+		}
+	}
+}
+
+func TestReaderReflowKeepsContentAndDataTables(t *testing.T) {
+	m := mailbox.Message{Body: "Plain fallback", RichBody: `<table role="presentation" bgcolor="#193557" width="600">
+	<tr><td width="200" style="color:white;font-family:serif;border:2px solid #eee;padding:42px">
+	<h1 style="font-size:38px">Weekly &amp; more</h1><ol><li dir="rtl">First</li></ol>
+	<img src="` + readerPixel + `" alt="cover" width="400"></td><td>
+	<table role="table"><tr><th colspan="2">Prices</th></tr><tr><td>Item</td><td>42</td></tr></table>
+	</td></tr></table>`}
+	snapshot := readerSnapshot(ReaderRequest{Reflow: true}, m, service.Prefs{Dark: true})
+	snapshot.RichBody += `<img src="https://bad.invalid/track"><script>bad()</script>`
+	fragment := string(readerFragment(snapshot))
+	for _, want := range []string{`<table role="presentation" class="stack">`, "<h1>Weekly &amp; more</h1>", `<ol><li dir="rtl">First</li></ol>`, readerPixel, `alt="cover"`, `<table role="table">`, `<th colspan="2">Prices</th>`, "<td>Item</td><td>42</td>"} {
+		if !strings.Contains(fragment, want) {
+			t.Errorf("reflow lost %q", want)
+		}
+	}
+	for _, reject := range []string{"style=", "width=", "height=", "#193557", "bad.invalid", "bad()", "<script"} {
+		if strings.Contains(fragment, reject) {
+			t.Errorf("unexpected reflow content %q", reject)
+		}
+	}
+	page, err := readerPage(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	page.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/reader/test", nil))
+	if !strings.Contains(rec.Body.String(), `class="formatted reflow"`) || strings.Contains(rec.Body.String(), m.Body) {
+		t.Fatal("expected formatted reflow instead of plain text")
+	}
+	original := readerFragment(readerSnapshot(ReaderRequest{}, m, service.Prefs{}))
+	if !strings.Contains(string(original), "background-color:#193557") {
+		t.Fatal("reflow modified the original layout")
+	}
+}
+
+func TestReaderReflowKeepsRepeatedColumnsAligned(t *testing.T) {
+	source := `<table><tr><td height="150">&nbsp;</td></tr><tr><td>
+	<table role="presentation" bgcolor="#888">
+	<tr><td colspan="3">Flight</td></tr>
+	<tr><td rowspan="2">Today</td><td>Departure</td><td>Arrival</td></tr>
+	<tr><td></td><td>12:05</td></tr>
+	</table></td></tr></table>`
+	fragment := string(readerFragment(ReaderInput{RichBody: source, Reflow: true}))
+	for _, want := range []string{
+		`<table class="stack"><tbody><tr><td>`, `<table role="presentation">`,
+		`<td colspan="3">Flight</td>`, `<td rowspan="2">Today</td><td>Departure</td><td>Arrival</td>`,
+		`<tr><td></td><td>12:05</td></tr>`,
+	} {
+		if !strings.Contains(fragment, want) {
+			t.Errorf("missing table markup %q in %s", want, fragment)
+		}
+	}
+	if strings.Contains(fragment, "style=") || strings.Count(fragment, "<tr>") != 4 {
+		t.Fatal("legacy wrapper retained styles or a blank spacer row")
+	}
+}
+
+func TestReaderPlainChoiceAndUnsafeFragmentFallback(t *testing.T) {
+	m := mailbox.Message{RichBody: "<p>Rich text</p>", Body: "Plain & safe"}
+	r := readerSnapshot(ReaderRequest{Plain: true, Reflow: true}, m, service.Prefs{})
+	if r.RichBody != "" || r.Reflow || r.Body != m.Body {
+		t.Fatal("plain-text choice was ignored")
+	}
+	if readerSnapshot(ReaderRequest{}, m, service.Prefs{}).RichBody != m.RichBody {
+		t.Fatal("missing cached formatted message")
+	}
+	for _, rich := range []string{"", `<script>bad()</script>`} {
+		r.RichBody = rich
+		page, err := readerPage(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		page.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/reader/test", nil))
+		if !strings.Contains(rec.Body.String(), `<div class="message">Plain &amp; safe</div>`) || strings.Contains(rec.Body.String(), "bad()") {
+			t.Fatal("missing escaped text fallback")
 		}
 	}
 }

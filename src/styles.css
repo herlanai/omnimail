@@ -255,6 +255,8 @@ button.ce-button.new-chat {
   --ce-height: 27px;
 }
 .nav-row {
+  --unread-ink: light-dark(#395f4b, #c2e6ce);
+  --unread-glaze: light-dark(#83ab78, #8ac3a3);
   width: 100%;
   height: clamp(37px, 4.6vh, 42px);
   gap: 13px;
@@ -274,25 +276,40 @@ button.ce-button.new-chat {
   background: var(--ce-recess);
 }
 .nav-row[aria-current] {
-  background: var(--ce-socket);
+  --selection: color-mix(in srgb, var(--unread-glaze) 12%, transparent);
+  background: linear-gradient(var(--selection), var(--selection)), var(--ce-socket);
   box-shadow: var(--ce-tiny-inset);
-  color: var(--ce-ink);
+  color: var(--unread-ink);
 }
 .nav-row[aria-current] svg {
   color: inherit;
 }
 .count {
   margin-left: auto;
+  flex: none;
   display: grid;
   place-items: center;
-  min-width: 23px;
+  min-width: 24px;
   height: 20px;
   padding: 0 6px;
   font-size: 12px;
-  font-weight: 520;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   color: var(--ce-muted);
   background: var(--ce-recess);
-  border-radius: 9px;
+  border-radius: 8px;
+}
+.count[data-kind="unread"] {
+  color: var(--unread-ink);
+  background: color-mix(in srgb, var(--unread-glaze) 18%, var(--rail));
+  box-shadow: inset 0 1px 0 var(--ce-light);
+}
+.nav-row[aria-current] .count[data-kind="unread"] {
+  background: color-mix(in srgb, var(--unread-glaze) 29%, var(--rail));
+  box-shadow:
+    inset 0 1px 2px var(--ce-bevel),
+    0 1px 0 var(--ce-light);
 }
 .sidebar-scroll hr {
   margin: 17px 12px 12px;
@@ -1223,6 +1240,10 @@ dd b {
   }
   aside {
     padding: 0 13px;
+  }
+  .nav-row {
+    gap: 10px;
+    padding: 0 11px;
   }
   .topbar {
     padding: 0 18px;

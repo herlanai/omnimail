@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react"
+import { Surface } from "@openvibekit/ceraui"
 import {
   Download,
   ExternalLink,
@@ -26,6 +27,41 @@ import type { Folder } from "./MailPane"
 export type MenuTarget = { id: string; x: number; y: number; row: HTMLButtonElement; keyboard: boolean }
 export type MenuAction = MailAction | ComposeAction | "export" | "window"
 
+// Share the menu row with the reader's CeraUI Popover. The list keeps its
+// own trigger so a normal click still opens the message.
+export function MailMenuItem({
+  icon: Icon,
+  label,
+  hint,
+  destructive,
+  onSelect,
+}: {
+  icon: typeof Reply
+  label: string
+  hint?: string
+  destructive?: boolean
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="menu-option"
+      tabIndex={-1}
+      data-destructive={destructive || undefined}
+      onPointerMove={(event) => {
+        if (event.pointerType === "mouse" && event.currentTarget !== document.activeElement)
+          event.currentTarget.focus({ preventScroll: true })
+      }}
+      onClick={onSelect}
+    >
+      <Icon size={16} aria-hidden="true" />
+      <span>{label}</span>
+      {hint && <small aria-hidden="true">{hint}</small>}
+    </button>
+  )
+}
+
 export function MailContextMenu({
   target,
   message,
@@ -44,10 +80,17 @@ export function MailContextMenu({
   const moves = destinations(folder)
   useLayoutEffect(() => {
     const panel = menu.current!
-    const { width, height } = panel.getBoundingClientRect()
+    // OpenVibeKit's manual popover escapes the split pane's clipping while
+    // inheriting its glaze. Measure before the popup animation scales it.
+    if (panel.showPopover && !panel.matches(":popover-open")) panel.showPopover()
+    const { offsetWidth: width, offsetHeight: height } = panel
     const { x, y } = target
-    panel.style.left = Math.max(8, x + width + 8 <= innerWidth ? x : x - width) + "px"
-    panel.style.top = Math.max(8, Math.min(y, innerHeight - height - 8)) + "px"
+    // Leave room for the bevel and the shadow below the panel.
+    const left = Math.max(8, x + width + 16 <= innerWidth ? x : x - width)
+    const top = Math.max(8, Math.min(y, innerHeight - height - 24))
+    panel.style.left = left + "px"
+    panel.style.top = top + "px"
+    panel.style.transformOrigin = `${x - left}px ${y - top}px`
     const focus = target.keyboard ? panel.querySelector("button")! : panel
     focus.focus({ preventScroll: true })
     function outside(e: Event) {
@@ -82,7 +125,10 @@ export function MailContextMenu({
   }, [target, close])
   function key(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Escape" || e.key === "Tab") {
-      if (e.key === "Escape") e.preventDefault()
+      if (e.key === "Escape") {
+        e.preventDefault()
+        e.stopPropagation()
+      }
       target.row.focus({ preventScroll: true })
       close()
       return
@@ -111,16 +157,19 @@ export function MailContextMenu({
   }
   function item(action: MenuAction, Icon: typeof Reply, label: string, hint?: string) {
     return (
-      <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(action)}>
-        <Icon size={16} />
-        {label}
-        {hint && <small aria-hidden="true">{hint}</small>}
-      </button>
+      <MailMenuItem
+        icon={Icon}
+        label={label}
+        hint={hint}
+        destructive={action === "trash"}
+        onSelect={() => choose(action)}
+      />
     )
   }
   return (
-    <div
-      className="mail-context"
+    <Surface
+      className="ce-popup mail-menu mail-context"
+      popover="manual"
       ref={menu}
       role="menu"
       tabIndex={-1}
@@ -154,6 +203,6 @@ export function MailContextMenu({
       <hr />
       {item("export", Download, t("导出邮件", "Export message"), ".eml")}
       {item("window", ExternalLink, t("独立窗口打开", "Open in new window"))}
-    </div>
+    </Surface>
   )
 }

@@ -117,6 +117,7 @@ func (s *Service) downloadBytes(b []byte) MailResult {
 // Export uses a native save sheet on desktop. Browser previews receive only a
 // short-lived download key. No RPC accepts a client-supplied filesystem path.
 func (s *Service) Export(ctx context.Context, q MailQuery, save func(context.Context, []byte) (bool, error)) Progress {
+	q.BodyFirst = false // Exports always include every file.
 	d := s.read()
 	a, ok := d.account(q.Email)
 	if !ok {

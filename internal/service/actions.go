@@ -135,6 +135,11 @@ func (s *Service) queueReadFlag(ctx context.Context, account, message string) fu
 }
 
 func (s *Service) actionWith(ctx context.Context, r ActionInput, apply func(context.Context, mailbox.Account, string, string, string) error) Status {
+	return s.actionFrom(ctx, s.read(), r, apply)
+}
+
+// Keep the original account generation when an operation spans a reader launch.
+func (s *Service) actionFrom(ctx context.Context, d store, r ActionInput, apply func(context.Context, mailbox.Account, string, string, string) error) Status {
 	if ctx.Err() != nil {
 		return Status{actionCanceled}
 	}
@@ -142,7 +147,6 @@ func (s *Service) actionWith(ctx context.Context, r ActionInput, apply func(cont
 	if r.ID == "" || len(r.ID) > 256 || source == "" {
 		return Status{staleMessage}
 	}
-	d := s.read()
 	a, ok := d.account(r.Email)
 	if !ok {
 		return Status{missingAccount}

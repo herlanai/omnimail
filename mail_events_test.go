@@ -14,7 +14,7 @@ import (
 	"github.com/herlanai/omnimail/internal/service"
 )
 
-func TestMailEventOnlyPublishesAccountAndCount(t *testing.T) {
+func TestMailEventOnlyPublishesAccountCountAndMessageID(t *testing.T) {
 	b := register(t.Context(), &service.Service{})
 	defer b.events.Close()
 	h, err := omniweb.NewHTTP(b.web, omniweb.HTTPOptions{Host: "local.test", Origins: []string{"http://local.test"}, Events: b.events})
@@ -45,11 +45,22 @@ func TestMailEventOnlyPublishesAccountAndCount(t *testing.T) {
 	if err := stream.Decode(&frame); err != nil || frame.Kind != "ready" {
 		t.Fatal(frame, err)
 	}
-	update := service.MailUpdate{Email: "a@example.invalid", NewCount: 2, Latest: mailbox.Message{From: "private", Subject: "private"}, Prefs: service.Prefs{Email: "other@example.invalid"}}
+	update := service.MailUpdate{
+		Email: "a@example.invalid", NewCount: 2, LatestID: "pop-42", NotificationID: "private",
+		Latest: mailbox.Message{ID: "pop-42", From: "private", Subject: "private"},
+		Prefs:  service.Prefs{Email: "other@example.invalid"},
+	}
 	if d, err := b.publish(update); err != nil || d.Delivered != 1 {
 		t.Fatal(d, err)
 	}
-	if err := stream.Decode(&frame); err != nil || frame.Kind != "event" || frame.Topic != "mail.updated" || len(frame.Data) != 2 || frame.Data["email"] != update.Email || frame.Data["newCount"] != float64(2) {
+	if err := stream.Decode(&frame); err != nil || frame.Kind != "event" || frame.Topic != "mail.updated" || len(frame.Data) != 3 || frame.Data["email"] != update.Email || frame.Data["newCount"] != float64(2) || frame.Data["latestId"] != update.LatestID {
 		t.Fatal("unexpected event fields", frame, err)
+	}
+	if _, err := b.publish(service.MailUpdate{Email: update.Email}); err != nil {
+		t.Fatal(err)
+	}
+	frame.Data = nil
+	if err := stream.Decode(&frame); err != nil || len(frame.Data) != 2 || frame.Data["newCount"] != float64(0) {
+		t.Fatal("a read flag refresh must not reopen an alert", frame, err)
 	}
 }

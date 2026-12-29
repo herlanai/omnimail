@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"embed"
 	"flag"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"github.com/herlanai/omnigo"
 	"github.com/herlanai/omnigo/omniweb"
 	brand "github.com/herlanai/omnimail/assets"
+	"github.com/herlanai/omnimail/internal/mailbox"
 	"github.com/herlanai/omnimail/internal/mailcli"
 	"github.com/herlanai/omnimail/internal/notify"
 	"github.com/herlanai/omnimail/internal/service"
@@ -54,6 +54,9 @@ func bind[I, O any](b *bindings, name string, fn func(context.Context, I) O) {
 type ReaderRequest struct {
 	Query   service.MailQuery `json:"query"`
 	English bool              `json:"english"`
+	Plain   bool              `json:"plain,omitempty"`
+	Reflow  bool              `json:"reflow,omitempty"`
+	Summary string            `json:"summary,omitempty"`
 }
 
 func register(ctx context.Context, s *service.Service) *bindings {
@@ -87,9 +90,10 @@ func register(ctx context.Context, s *service.Service) *bindings {
 		})
 	})
 	bind(b, "mail.reader", func(ctx context.Context, r ReaderRequest) service.Status {
+		r.Query.BodyFirst = true // No attachment downloads for the standalone reader.
 		m, p, err := s.Reader(ctx, r.Query)
 		if err == nil {
-			err = launchReader(ctx, ReaderInput{Subject: m.Subject, From: m.From, To: m.To, Date: m.Date.Local().Format("2006-01-02 15:04"), Body: m.Body, Glaze: p.Glaze, Dark: p.Dark, English: r.English})
+			err = launchReader(ctx, readerSnapshot(r, m, p))
 		}
 		if err != nil {
 			return service.Status{Error: err.Error()}
@@ -200,6 +204,7 @@ func run() error {
 	}()
 	var watcher sync.WaitGroup
 	watch := func() { watcher.Go(func() { s.Watch(ctx) }) }
+	defer s.StopBodyWarmups()
 	defer watcher.Wait()
 	defer b.outbox.wait()
 	defer cancel()
@@ -236,6 +241,18 @@ func run() error {
 		watch()
 		return serve(b, assets, *port, *dev)
 	}
+	// Install before AppKit finishes launching. A click may start a cold app,
+	// so queue it until this instance owns the workspace and the UI is ready.
+	clicks := make(chan string, 16)
+	if err := notify.Listen(func(id string) {
+		select {
+		case clicks <- id:
+		default:
+			log.Print("OmniMail notification queue full")
+		}
+	}); err != nil && err != notify.ErrUnsupported {
+		log.Printf("OmniMail notification listener: %v", err)
+	}
 	return omnigo.Run(omnigo.Options{
 		Name: "OmniMail", Assets: assets, Icon: brand.AppIcon,
 		Services:       []omnigo.Service{{ID: "omnimail.workspace", Start: start}},
@@ -244,7 +261,19 @@ func run() error {
 			URL: "/", Width: 1280, Height: 820, MinWidth: 780, MinHeight: 560,
 		}),
 		Registrations: b.desktop, Events: b.events,
-		OnReady: func(*omnigo.Application) { watch() },
+		OnReady: func(app *omnigo.Application) {
+			watch()
+			watcher.Go(func() {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case id := <-clicks:
+						watcher.Go(func() { openNotification(ctx, app, s, id) })
+					}
+				}
+			})
+		},
 	})
 }
 
@@ -271,12 +300,41 @@ func serve(b *bindings, assets fs.FS, port int, dev bool) error {
 	return (&http.Server{Addr: host, Handler: mux, ReadHeaderTimeout: 5 * time.Second}).ListenAndServe()
 }
 
+func notificationChinese(lang string) bool {
+	return lang == "zh" || (lang != "en" && notify.ChineseLocale())
+}
+
+func openNotification(ctx context.Context, app *omnigo.Application, s *service.Service, id string) {
+	request, cancel := context.WithTimeout(ctx, 105*time.Second)
+	defer cancel()
+	opened := false
+	err := s.OpenNotification(request, id, func(m mailbox.Message, p service.Prefs) error {
+		r := ReaderRequest{English: !notificationChinese(p.Language), Reflow: p.Reflow}
+		err := launchReader(request, readerSnapshot(r, m, p))
+		opened = err == nil
+		return err
+	})
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	if opened {
+		log.Print("OmniMail could not sync the read flag for a notification")
+		return
+	}
+	// The notification may have outlived a message or its account.
+	p := s.State(ctx, struct{}{}).Prefs
+	message := "Couldn’t open this message. Refresh the inbox and try again."
+	if notificationChinese(p.Language) {
+		message = "无法打开这封邮件，请刷新收件箱后重试。"
+	}
+	_, _ = app.MessageDialog(ctx, omnigo.MessageDialogOptions{Title: "OmniMail", Message: message, ParentDark: p.Dark})
+}
+
 func notifyMail(ctx context.Context, u service.MailUpdate) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	title := "1 new email"
-	lang := u.Prefs.Language
-	if lang == "zh" || (lang != "en" && notify.ChineseLocale()) {
+	if notificationChinese(u.Prefs.Language) {
 		title = fmt.Sprintf("收到 %d 封新邮件", u.NewCount)
 	} else if u.NewCount != 1 {
 		title = fmt.Sprintf("%d new emails", u.NewCount)
@@ -286,8 +344,7 @@ func notifyMail(ctx context.Context, u service.MailUpdate) {
 		sender = u.Latest.From
 	}
 	content := strings.Join(strings.Fields(sender+" "+u.Latest.Subject), " ")
-	id := fmt.Sprintf("mail-%x", sha256.Sum256([]byte(u.Email+"\x00"+u.Latest.ID)))
-	if err := notify.Show(ctx, id, title, u.Email, content); err != nil && ctx.Err() == nil {
+	if err := notify.Show(ctx, u.NotificationID, title, u.Email, content); err != nil && ctx.Err() == nil {
 		log.Printf("OmniMail notification: %v", err)
 	}
 }

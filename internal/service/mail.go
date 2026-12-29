@@ -10,15 +10,18 @@ import (
 
 	"github.com/herlanai/omnimail/internal/compose"
 	"github.com/herlanai/omnimail/internal/mailbox"
+	"github.com/herlanai/omnimail/internal/mailcache"
 )
 
 type MailQuery struct {
-	Email  string `json:"email"`
-	Folder string `json:"folder"`
-	ID     string `json:"id,omitempty"`
-	Offset int    `json:"offset,omitempty"`
-	Cached bool   `json:"cached,omitempty"`
-	Peek   bool   `json:"peek,omitempty"`
+	Email     string `json:"email"`
+	Folder    string `json:"folder"`
+	ID        string `json:"id,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
+	Cached    bool   `json:"cached,omitempty"`
+	Peek      bool   `json:"peek,omitempty"`
+	BodyFirst bool   `json:"bodyFirst,omitempty"`
+	Reload    bool   `json:"reload,omitempty"` // mail.read only: refresh the cached IMAP rendering without changing flags.
 }
 type MailResult struct {
 	Download string            `json:"download,omitempty"`
@@ -100,12 +103,23 @@ func (s *Service) listWith(ctx context.Context, r MailQuery, fetch popFetcher, i
 }
 
 func (s *Service) Read(ctx context.Context, r MailQuery) MailResult {
+	return s.readWith(ctx, r, mailbox.Read)
+}
+
+func (s *Service) readWith(ctx context.Context, r MailQuery, read imapReader) MailResult {
 	d := s.read()
 	a, ok := d.account(r.Email)
 	if !ok {
 		return MailResult{Error: missingAccount}
 	}
-	m, err := s.message(ctx, d, a, r, mailbox.Read)
+	var m mailbox.Message
+	var err error
+	if r.Reload {
+		r.Peek = true
+		m, err = s.reloadRichBody(ctx, d, a, r, read)
+	} else {
+		m, err = s.message(ctx, d, a, r, read)
+	}
 	if err != nil {
 		return MailResult{Error: err.Error()}
 	}
@@ -126,6 +140,17 @@ func (s *Service) Read(ctx context.Context, r MailQuery) MailResult {
 	}
 	if physicalFolder(r.Folder) == "inbox" {
 		m.Folder = r.Folder
+	}
+	// A cold IMAP read has already stored the complete MIME message. Match
+	// GetBody on subsequent opens without sending large files over the bridge.
+	if r.BodyFirst {
+		bytes := 0
+		for _, file := range m.Attachments {
+			bytes += len(strings.TrimRight(file.Data, "=")) * 3 / 4
+		}
+		if bytes > mailcache.InlineFileLimit {
+			m.Attachments, m.AttachmentsDeferred = nil, true
+		}
 	}
 	return s.details(m)
 }

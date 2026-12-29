@@ -96,10 +96,24 @@ test("the row menu targets unopened mail, preserves the reader and supports keyb
   })
   await open()
   await expect(page.locator(".reading h2")).toHaveText("新版首页设计反馈")
+  const appearance = () =>
+    menu.evaluate((panel) => {
+      const { backgroundImage, boxShadow, borderRadius } = getComputedStyle(panel)
+      const item = getComputedStyle(panel.querySelector('[role="menuitem"]')!)
+      return { backgroundImage, boxShadow, borderRadius, font: item.font, padding: item.padding }
+    })
+  const rowStyle = await appearance()
+  expect(rowStyle.boxShadow).not.toBe("none")
+  await item(page, "回复全部").hover()
   await page.screenshot({ path: info.outputPath("row-menu.png"), animations: "disabled" })
   await page.keyboard.press("Escape")
   await expect(menu).toHaveCount(0)
   await expect(other).toBeFocused()
+  await tool(page, "更多操作").click()
+  await expect(item(page, "翻译邮件")).toBeVisible()
+  expect(await appearance()).toEqual(rowStyle)
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
   await other.press("Shift+F10")
   await expect(item(page, "回复")).toBeFocused()
   await page.keyboard.press("ArrowDown")
@@ -149,6 +163,57 @@ test("the row menu targets unopened mail, preserves the reader and supports keyb
   await item(page, "移回普通收件箱").click()
   await expect(other).toHaveCount(0)
   expect(await page.pageErrors()).toEqual([])
+})
+
+test("the dark English row menu follows pointer focus and scrolls within a short window", async ({
+  page,
+}, info) => {
+  const actions: string[] = []
+  await page.route("**/omniweb/v1/call", async (route) => {
+    const { method } = route.request().postDataJSON()
+    if (method === "mail.read" || method === "mail.action") {
+      actions.push(method)
+      return route.abort()
+    }
+    if (method !== "app.state") return route.continue()
+    const response = await route.fetch()
+    const json = await response.json()
+    Object.assign(json.result.prefs, {
+      email: "lin@example.com",
+      language: "en",
+      dark: true,
+      glaze: "celadon",
+    })
+    return route.fulfill({ response, json })
+  })
+  await page.goto("/")
+  await folder(page, "Inbox").click()
+  const target = row(page)
+  const menu = page.getByRole("menu", { name: "Message menu" })
+  await target.click({ button: "right" })
+  await expect(menu).toHaveCSS("color-scheme", "dark")
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await item(page, "Reply all").hover()
+  await expect(item(page, "Reply all")).toBeFocused()
+  await page.screenshot({ path: info.outputPath("row-menu-dark-en.png"), animations: "disabled" })
+  await page.keyboard.press("ArrowDown")
+  await expect(item(page, "Forward")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(target).toBeFocused()
+
+  await page.setViewportSize({ width: 960, height: 320 })
+  await target.press("Shift+F10")
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  await expect(item(page, "Reply")).toBeFocused()
+  await page.keyboard.press("End")
+  const last = menu.getByRole("menuitem").last()
+  await expect(last).toBeFocused()
+  await expect(last).toBeInViewport({ ratio: 1 })
+  expect(await menu.evaluate((el) => el.scrollTop > 0 && el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.keyboard.press("Escape")
+  await expect(target).toBeFocused()
+  await expect(page.locator(".reading")).toHaveCount(0)
+  expect(actions).toEqual([])
 })
 
 test("reply all reads the right-clicked row and removes duplicates, self and blind recipients", async ({

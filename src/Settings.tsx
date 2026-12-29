@@ -28,12 +28,14 @@ export function Settings({
   close,
   notify,
   notifications,
+  setReflow,
 }: {
   session: Session
   page: SettingsTab
   close: () => void
   notify: (message: string) => void
   notifications: (enabled: boolean) => void
+  setReflow: (enabled: boolean) => void
 }) {
   const { settings, state, refresh } = session
   const { t, language, setLanguage, en } = useLocale()
@@ -189,7 +191,7 @@ export function Settings({
               <Plus size={16} />
               {t("添加邮箱", "Add account")}
             </Button>
-            <div className="language-setting">
+            <div className="choice-setting language-setting">
               <span>{t("界面语言", "Language")}</span>
               <SegmentedControl
                 aria-label={t("界面语言", "Language")}
@@ -203,6 +205,27 @@ export function Settings({
                   { label: "简体中文", value: "zh" },
                 ]}
               />
+            </div>
+            <div className="layout-setting">
+              <div className="choice-setting">
+                <span>{t("邮件排版", "Message layout")}</span>
+                <SegmentedControl
+                  aria-label={t("邮件排版", "Message layout")}
+                  aria-describedby="message-layout-hint"
+                  value={state.prefs.reflow ? "reflow" : "original"}
+                  onValueChange={(value) => setReflow(value === "reflow")}
+                  items={[
+                    { label: t("保留原版式", "Original"), value: "original" },
+                    { label: t("重新排版", "Reflow"), value: "reflow" },
+                  ]}
+                />
+              </div>
+              <small id="message-layout-hint">
+                {t(
+                  "重新排版会移除背景色，让正文适应阅读区宽度。",
+                  "Reflow removes background colors and fits text to the reading pane.",
+                )}
+              </small>
             </div>
             <label className="notification-setting">
               {t("新邮件桌面通知", "Desktop notifications for new mail")}

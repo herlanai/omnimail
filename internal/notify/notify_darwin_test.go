@@ -84,3 +84,75 @@ func TestForegroundPresentation(t *testing.T) {
 		t.Fatalf("unexpected presentation options %d", options)
 	}
 }
+
+func TestNotificationResponse(t *testing.T) {
+	// Simulate launch from an existing banner. No Show, permission prompt or
+	// access to the real notification center should be needed.
+	previousCenter := currentCenter
+	previousOpen, _ := openRequest.Load().(func(string))
+	t.Cleanup(func() {
+		currentCenter = previousCenter
+		openRequest.Store(previousOpen)
+	})
+	var delegate objc.ID
+	currentCenter = func() (objc.ID, error) {
+		class, err := delegateClass()
+		if err != nil {
+			return 0, err
+		}
+		delegate = objc.ID(class).Send(sel("new"))
+		return 0, nil
+	}
+	var opened []string
+	if err := Listen(func(id string) { opened = append(opened, id) }); err != nil {
+		t.Fatal(err)
+	}
+	defer delegate.Send(sel("release"))
+	open, err := actionIdentifier("UNNotificationDefaultActionIdentifier")
+	if err != nil || open == 0 {
+		t.Fatalf("default action: %v", err)
+	}
+	dismiss, err := actionIdentifier("UNNotificationDismissActionIdentifier")
+	if err != nil || dismiss == 0 {
+		t.Fatalf("dismiss action: %v", err)
+	}
+	var action, request objc.ID
+	responseClass, err := objc.RegisterClass(fmt.Sprintf("OmniMailFakeResponse%p", t), objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
+		{Cmd: sel("actionIdentifier"), Fn: func(objc.ID, objc.SEL) objc.ID { return action }},
+		{Cmd: sel("notification"), Fn: func(self objc.ID, _ objc.SEL) objc.ID { return self }},
+		{Cmd: sel("request"), Fn: func(objc.ID, objc.SEL) objc.ID { return request }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := objc.ID(responseClass).Send(sel("new"))
+	defer response.Send(sel("release"))
+	completions := 0
+	block := objc.NewBlock(func(_ objc.Block) { completions++ })
+	defer block.Release()
+	deliver := func() {
+		before := completions
+		delegate.Send(sel(onResponse), objc.ID(0), response, *(*unsafe.Pointer)(unsafe.Pointer(&block)))
+		if completions != before+1 {
+			t.Errorf("expected one completion per response, got %d", completions-before)
+		}
+	}
+	withPool(func() {
+		action = open
+		deliver() // Missing notification request.
+		content := objc.ID(objc.GetClass("UNMutableNotificationContent")).Send(sel("new"))
+		defer content.Send(sel("release"))
+		request = objc.ID(objc.GetClass("UNNotificationRequest")).Send(sel("requestWithIdentifier:content:trigger:"), ns("mail:account:inbox:23"), content, objc.ID(0))
+		action = dismiss
+		deliver()
+		action = ns("custom")
+		deliver()
+		action = open
+		deliver()
+		openRequest.Store((func(string))(nil))
+		deliver()
+	})
+	if len(opened) != 1 || opened[0] != "mail:account:inbox:23" {
+		t.Fatalf("unexpected opened notifications: %q", opened)
+	}
+}

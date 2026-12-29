@@ -1,7 +1,7 @@
-import { useState } from "react"
-import { Button, Dialog, Field, SegmentedControl, Surface, Textarea } from "@openvibekit/ceraui"
-import { Check, Copy, Mail, PenLine, RefreshCw, Settings2, Sparkles } from "lucide-react"
-import { call, getError } from "./api"
+import { useEffect, useId, useRef, useState } from "react"
+import { Button, Dialog, Field, IconButton, SegmentedControl, Surface, Textarea } from "@openvibekit/ceraui"
+import { Check, ChevronDown, Copy, Mail, PenLine, RefreshCw, Settings2, Sparkles } from "lucide-react"
+import { call, getError, type Message } from "./api"
 import { useLocale } from "./locale"
 
 type Mode = "reply" | "summarize" | "actions"
@@ -40,25 +40,148 @@ export async function readerText(
   return result.body.trim()
 }
 
+// Keep recent results in this window, separate from the source used by
+// replies, forwarding, exports and subsequent model requests.
+type Summary = Pick<Message, "id" | "date"> & { email: string; text: string }
+
+export function useReaderSummaries(email = "") {
+  const [recent, setRecent] = useState<Summary[]>([])
+  return {
+    get({ id, date }: Message) {
+      return recent.find((s) => s.email === email && s.id === id && s.date === date)?.text
+    },
+    save({ id, date }: Message, text: string) {
+      setRecent((list) => [
+        { email, id, date, text },
+        ...list.filter((s) => s.email !== email || s.id !== id).slice(0, 49),
+      ])
+    },
+  }
+}
+
+function CopyResult({
+  text,
+  disabled,
+  onError,
+}: {
+  text: string
+  disabled?: boolean
+  onError: (message: string) => void
+}) {
+  const { t } = useLocale()
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timeout = window.setTimeout(() => setCopied(false), 2200)
+    return () => clearTimeout(timeout)
+  }, [copied])
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      onError("")
+    } catch {
+      onError(
+        t(
+          "无法访问剪贴板，请选中文字手动复制。",
+          "Clipboard unavailable. Select the text to copy it manually.",
+        ),
+      )
+    }
+  }
+  return (
+    <Button variant="ghost" size="sm" disabled={disabled} onClick={copy}>
+      {copied ? <Check size={14} /> : <Copy size={14} />}
+      {copied ? t("已复制", "Copied") : t("复制", "Copy")}
+    </Button>
+  )
+}
+
+export function ReaderSummary({ text, reveal }: { text: string; reveal: boolean }) {
+  const { t } = useLocale()
+  const id = useId()
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!reveal || !card.current) return
+    // Leave the sender information in view when the summary fits beneath it.
+    card.current.scrollIntoView({ block: "center", inline: "nearest" })
+    card.current.focus({ preventScroll: true })
+  }, [reveal])
+  const [expanded, setExpanded] = useState(true)
+  const [error, setError] = useState("")
+  const title = t("AI 摘要", "AI summary")
+  const toggle = expanded ? t("收起摘要", "Collapse summary") : t("展开摘要", "Expand summary")
+  return (
+    <Surface
+      ref={card}
+      tabIndex={-1}
+      className="reader-summary"
+      role="region"
+      aria-label={title}
+      aria-describedby={expanded ? id : undefined}
+    >
+      <div className="reader-summary-bar">
+        <strong className="reader-ai-title">
+          <Sparkles size={16} />
+          {title}
+        </strong>
+        <CopyResult text={text} onError={setError} />
+        <IconButton
+          variant="ghost"
+          size="sm"
+          title={toggle}
+          aria-label={toggle}
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <ChevronDown size={16} />
+        </IconButton>
+      </div>
+      <p hidden={!expanded} id={id} dir="auto">
+        {text}
+      </p>
+      {error && <p role="alert">{error}</p>}
+    </Surface>
+  )
+}
+
 type Props = {
   subject: string
   body: string
   model: string
+  summary?: string
+  onSummary: (text: string) => void
   composeReply?: (text: string) => void
   configure: () => void
   close: () => void
 }
 
-export function ReaderAI({ subject, body, model, composeReply, configure, close }: Props) {
+export function ReaderAI({
+  subject,
+  body,
+  model,
+  summary,
+  onSummary,
+  composeReply,
+  configure,
+  close,
+}: Props) {
   const { t, en } = useLocale()
   const [mode, setMode] = useState<Mode>(composeReply ? "reply" : "summarize")
   const [notes, setNotes] = useState("")
-  const [results, setResults] = useState<Partial<Record<Mode, string>>>({})
+  const [results, setResults] = useState<{ reply?: string; actions?: string }>({})
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
   const [error, setError] = useState("")
   const modes: Mode[] = composeReply ? ["reply", "summarize", "actions"] : ["summarize", "actions"]
-  const result = results[mode]
+  const result = mode === "summarize" ? summary : results[mode]
   const replying = mode === "reply"
   const labels = {
     reply: t("回复", "Reply"),
@@ -74,31 +197,17 @@ export function ReaderAI({ subject, body, model, composeReply, configure, close 
   async function generate() {
     if (busy || !model) return
     setBusy(true)
-    setCopied(false)
     setError("")
     try {
       const answer = await readerText(body, mode, replying ? notes : "", en)
+      // A dismissed dialog must not close its replacement or scroll another email.
+      if (!active.current) return
+      if (mode === "summarize") return onSummary(answer)
       setResults((previous) => ({ ...previous, [mode]: answer }))
     } catch (e) {
       setError(getError(e))
     } finally {
       setBusy(false)
-    }
-  }
-
-  async function copy() {
-    if (!result) return
-    try {
-      await navigator.clipboard.writeText(result)
-      setCopied(true)
-      setError("")
-    } catch {
-      setError(
-        t(
-          "无法访问剪贴板，请选中文字手动复制。",
-          "Clipboard unavailable. Select the text to copy it manually.",
-        ),
-      )
     }
   }
 
@@ -145,7 +254,6 @@ export function ReaderAI({ subject, body, model, composeReply, configure, close 
             items={modes.map((value) => ({ value, label: labels[value], disabled: busy }))}
             onValueChange={(value) => {
               setMode(value as Mode)
-              setCopied(false)
               setError("")
             }}
           />
@@ -164,7 +272,6 @@ export function ReaderAI({ subject, body, model, composeReply, configure, close 
                 onChange={(e) => {
                   setNotes(e.target.value)
                   if (result) setResults((previous) => ({ ...previous, reply: undefined }))
-                  setCopied(false)
                   setError("")
                 }}
                 onKeyDown={(e) => {
@@ -185,10 +292,7 @@ export function ReaderAI({ subject, body, model, composeReply, configure, close 
             >
               <div className="reader-ai-result-top">
                 <strong>{replying ? t("回复预览", "Reply preview") : labels[mode]}</strong>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={copy}>
-                  {copied ? <Check size={14} /> : <Copy size={14} />}
-                  {copied ? t("已复制", "Copied") : t("复制", "Copy")}
-                </Button>
+                <CopyResult key={mode} text={result} disabled={busy} onError={setError} />
               </div>
               <div className="reader-ai-text" tabIndex={0}>
                 {result}

@@ -21,6 +21,7 @@ import { useLocale } from "./locale"
 import { feedback } from "./feedback"
 import { MailDivider, useMailSplit } from "./MailDivider"
 import { Reader, openPreview, previewWindow } from "./Reader"
+import type { useReaderSummaries } from "./ReaderAI"
 import { formattedBody } from "./ReaderBody"
 import { MailContextMenu, type MenuAction, type MenuTarget } from "./MailContextMenu"
 import { exportMessage, messageLetter, type MailAction } from "./mail-actions"
@@ -47,24 +48,28 @@ function dateLabel(iso: string, en: boolean) {
 
 export function MailPane({
   session,
+  summaries,
   folder,
   cacheVersion,
   refreshCounts,
   pendingReads,
-  openedInboxMessage,
+  openedMessage,
   saveListWidth,
   cachedOnly,
+  initialMessageId,
   compose,
   reply,
 }: {
   session: Session
+  summaries: ReturnType<typeof useReaderSummaries>
   folder: Folder
   cacheVersion: number
   refreshCounts: () => Promise<void>
   pendingReads: RefObject<Set<PendingRead>>
-  openedInboxMessage: (email: string) => void
+  openedMessage: (email: string, folder: Folder) => void
   saveListWidth: (width: number) => void
   cachedOnly: boolean
+  initialMessageId?: string
   compose: (letter: Letter) => void
   reply: (s: string, initial?: Letter, original?: string) => void
 }) {
@@ -85,6 +90,38 @@ export function MailPane({
   const [orderVersion, reorder] = useState(0)
   const appliedOrder = useRef(0)
   const [details, setDetails] = useState<Message>()
+  const [fileError, setFileError] = useState("")
+  const [fileAttempt, retryFiles] = useState(0)
+  const pendingFiles = details?.attachmentsDeferred ? details.id : undefined
+  const messageDate = details?.date
+  useEffect(() => {
+    if (!pendingFiles) return
+    let active = true
+    // Give the body a chance to paint before transferring the cached files.
+    // A late download must not replace the current selection or its flags.
+    const frame = requestAnimationFrame(async () => {
+      try {
+        const full = await readMessage({ email, folder, id: pendingFiles, cached: true, peek: true })
+        if (!active) return
+        if (full?.id !== pendingFiles || full.date !== messageDate || !full.attachments?.length)
+          throw new Error(en ? "Reopen this message to load attachments." : "请重新打开邮件以加载附件。")
+        setDetails((current) =>
+          current?.id === pendingFiles && current.date === messageDate && current.attachmentsDeferred
+            ? { ...current, attachments: full.attachments, attachmentsDeferred: false }
+            : current,
+        )
+      } catch (e) {
+        if (active) setFileError(getError(e))
+      }
+    })
+    return () => {
+      active = false
+      cancelAnimationFrame(frame)
+    }
+  }, [pendingFiles, messageDate, email, folder, fileAttempt, en])
+  const [preview, setPreview] = useState<{ row: Message; error?: string }>()
+  const selected = preview?.row ?? details
+  const reading = !!preview && !preview.error
   const [version, bump] = useState(0)
   const [notice, setNotice] = useState("")
   useEffect(() => {
@@ -139,7 +176,7 @@ export function MailPane({
     const id = message.id
     setDetails({ ...message, unread: false })
     if (flags.current.get(id)?.pending) return
-    if (row.unread && folder === "inbox") openedInboxMessage(email)
+    if (row.unread) openedMessage(email, folder)
     if (!message.unread || local || pop) {
       if (row.unread) {
         setUnread(id, false)
@@ -160,11 +197,9 @@ export function MailPane({
     void result.then(finished, finished)
   }
   useLayoutEffect(() => {
-    if (layout.split && details)
+    if (layout.split && selected)
       list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" })
-  }, [details?.id, layout.split])
-  const [readingId, setReadingId] = useState<string>()
-  const reading = !!readingId
+  }, [selected?.id, layout.split])
   const appliedCache = useRef(cacheVersion)
   useEffect(() => {
     let current = true
@@ -191,11 +226,32 @@ export function MailPane({
           setSyncing(true)
         }
         const started = flagVersion.current
-        const result = await call("mail.list", { email, folder, cached: fromAlert || undefined })
+        let result = await call("mail.list", { email, folder, cached: fromAlert || undefined })
         if (!current) return
-        setRows(withReadFlags(result.messages ?? [], started))
+        const messages = [...(result.messages ?? [])]
+        const targetId = fromAlert && initialMessageId
+        // Pins or an old Date header can put a new arrival on a later page.
+        // Stay on the cached snapshot and never substitute another email.
+        if (targetId) {
+          while (
+            result.more &&
+            result.messages?.length &&
+            !result.messages.some((row) => row.id === targetId)
+          ) {
+            result = await call("mail.list", { email, folder, cached: true, offset: messages.length })
+            if (!current) return
+            messages.push(...(result.messages ?? []))
+          }
+        }
+        const loaded = withReadFlags(messages, started)
+        setRows(loaded)
         setMore(!!result.more)
         setWarning(result.warning ?? "")
+        if (targetId) {
+          const target = loaded.find((row) => row.id === targetId)
+          if (target) void read(target)
+          else setNotice(t("这封邮件已不在收件箱中。", "This message is no longer in the inbox."))
+        }
         if (sync) void refreshCounts()
       } catch (e) {
         if (current) setError(getError(e))
@@ -210,7 +266,7 @@ export function MailPane({
     return () => {
       current = false
     }
-  }, [email, folder, version, pop, local, cachedOnly])
+  }, [email, folder, version, pop, local, cachedOnly, initialMessageId])
   useEffect(() => {
     const orderChanged = appliedOrder.current !== orderVersion
     if ((!orderChanged && appliedCache.current === cacheVersion) || loading || syncing || paging || reading)
@@ -275,7 +331,7 @@ export function MailPane({
       .toLowerCase()
       .includes(filter.trim().toLowerCase()),
   )
-  const position = visible.findIndex((m) => m.id === details?.id)
+  const position = visible.findIndex((m) => m.id === selected?.id)
   const target = menu && visible.find((row) => row.id === menu.id)
   useEffect(() => {
     if (menu && !target) closeMenu()
@@ -334,17 +390,19 @@ export function MailPane({
     setMenuBusy(true)
     setError("")
     setNotice("")
-    if (readingId === m.id) {
-      activeRead.current++
-      setReadingId(undefined)
-    }
+    if (preview?.row.id === m.id) back()
     const token = ++activeMenuAction.current
     const query = { email, folder, id: m.id }
     try {
       if (action === "export") {
         if (await exportMessage(email, folder, m.id)) setNotice(t("已导出邮件", "Message exported"))
       } else if (action === "window" && session.state.desktop) {
-        await call("mail.reader", { query, english: en })
+        await call("mail.reader", {
+          query,
+          english: en,
+          reflow: session.state.prefs.reflow,
+          summary: summaries.get(m),
+        })
       } else if (
         action === "window" ||
         action === "edit" ||
@@ -357,7 +415,10 @@ export function MailPane({
         if (action === "window" && !view)
           throw new Error(t("请允许打开阅读窗口", "Allow pop-ups to open the reader."))
         try {
-          const message = details?.id === m.id ? details : await readMessage({ ...query, peek: true })
+          const message =
+            details?.id === m.id && !details.attachmentsDeferred
+              ? details
+              : await readMessage({ ...query, peek: true })
           if (token !== activeMenuAction.current || view?.closed) {
             view?.close()
             return
@@ -365,8 +426,17 @@ export function MailPane({
           if (!message || message.id !== m.id)
             throw new Error(t("无法读取这封邮件", "Couldn’t read this message."))
           if (view) {
-            const dark = session.state.prefs.dark
-            previewWindow(message, dark, formattedBody(message.richBody, dark), view)
+            const { dark, reflow } = session.state.prefs
+            previewWindow(
+              message,
+              {
+                dark,
+                en,
+                rich: formattedBody(message.richBody, dark, reflow),
+                summary: summaries.get(message),
+              },
+              view,
+            )
           } else if (action !== "window") compose(messageLetter(message, email, action, en))
         } catch (e) {
           view?.close()
@@ -380,17 +450,42 @@ export function MailPane({
     }
   }
 
+  function back() {
+    activeRead.current++
+    setPreview(undefined)
+    setDetails(undefined)
+  }
+
+  async function reloadLayout() {
+    if (!details) return
+    const token = activeRead.current
+    const { id } = details
+    const message = await readMessage({ email, folder, id, reload: true, peek: true, bodyFirst: true })
+    if (token !== activeRead.current) return
+    if (message?.id !== id || !message.richBody)
+      throw new Error(t("无法重新加载原信排版", "Couldn’t reload the original formatting."))
+    setDetails((current) => (current?.id === id ? { ...current, richBody: message.richBody } : current))
+    setNotice(t("已重新加载原信排版", "Original formatting reloaded"))
+  }
+
   async function read(m: Message) {
+    if (reading && preview?.row.id === m.id) return
+    if (details?.id === m.id && !m.unread) return
     const token = ++activeRead.current
-    setReadingId(m.id)
+    // Select immediately, but never pass a list summary to reply/forward or Seen.
+    setDetails(undefined)
+    setFileError("")
+    setPreview({ row: m })
     setError("")
     try {
-      const message = await readMessage({ email, folder, id: m.id })
-      if (message && message.id === m.id && token === activeRead.current) opened(m, message)
+      const message = await readMessage({ email, folder, id: m.id, bodyFirst: true })
+      if (token !== activeRead.current) return
+      if (!message || message.id !== m.id)
+        throw new Error(t("无法读取这封邮件", "Couldn’t read this message."))
+      setPreview(undefined)
+      opened(m, message)
     } catch (e) {
-      if (token === activeRead.current) setError(getError(e))
-    } finally {
-      if (token === activeRead.current) setReadingId(undefined)
+      if (token === activeRead.current) setPreview({ row: m, error: getError(e) })
     }
   }
   return (
@@ -404,7 +499,7 @@ export function MailPane({
         id="mail-list-panel"
         className="mail-list-panel"
         aria-label={t("邮件列表", "Message list")}
-        hidden={!layout.split && !!details}
+        hidden={!layout.split && !!selected}
         style={{ width: layout.split ? layout.width : "100%" }}
       >
         <div className="list-tools">
@@ -435,7 +530,7 @@ export function MailPane({
         </div>
 
         <div className="mail-rows" ref={list}>
-          {error && !details && <p role="alert">{error}</p>}
+          {error && !selected && <p role="alert">{error}</p>}
           {warning && <p role="status">{feedback(warning, en)}</p>}
           {loading ? (
             <div className="empty">
@@ -450,7 +545,7 @@ export function MailPane({
                   <button
                     className={"mail-row" + (m.unread ? " unread" : "")}
                     key={m.id}
-                    aria-current={details?.id === m.id || undefined}
+                    aria-current={selected?.id === m.id || undefined}
                     aria-haspopup="menu"
                     aria-expanded={menu?.id === m.id}
                     data-menu-open={menu?.id === m.id || undefined}
@@ -521,24 +616,35 @@ export function MailPane({
         />
       )}
       {layout.split && <MailDivider {...layout} />}
-      {(details || layout.split) && (
+      {(selected || layout.split) && (
         <section className="reader-panel" aria-label={t("邮件详情", "Message details")}>
-          {details && error && <p role="alert">{error}</p>}
-          {details ? (
+          {selected && error && <p role="alert">{error}</p>}
+          {selected ? (
             <Reader
-              key={details.id}
-              m={details}
+              key={selected.id}
+              m={selected}
+              summary={summaries.get(selected)}
+              onSummary={(text) => summaries.save(selected, text)}
+              preview={preview && { error: preview.error, retry: () => void read(preview.row) }}
+              files={
+                pendingFiles
+                  ? {
+                      error: fileError,
+                      retry: () => {
+                        setFileError("")
+                        retryFiles((n) => n + 1)
+                      },
+                    }
+                  : undefined
+              }
               menuBusy={menuBusy}
-              onAction={(action) => act(details, action)}
+              onAction={(action) => act(selected, action)}
+              reloadLayout={!local && !pop && details ? reloadLayout : undefined}
               session={session}
               folder={folder}
               compose={compose}
               reply={reply}
-              back={() => {
-                activeRead.current++
-                setReadingId(undefined)
-                setDetails(undefined)
-              }}
+              back={back}
               navigation={
                 position >= 0 && (
                   <>
@@ -547,7 +653,7 @@ export function MailPane({
                       variant="ghost"
                       aria-label={t("上一封", "Previous message")}
                       title={t("上一封", "Previous message")}
-                      disabled={reading || position === 0}
+                      disabled={position === 0}
                       onClick={() => void read(visible[position - 1])}
                     >
                       <ChevronLeft size={16} />
@@ -560,7 +666,7 @@ export function MailPane({
                       variant="ghost"
                       aria-label={t("下一封", "Next message")}
                       title={t("下一封", "Next message")}
-                      disabled={reading || position + 1 >= visible.length}
+                      disabled={position + 1 >= visible.length}
                       onClick={() => void read(visible[position + 1])}
                     >
                       <ChevronRight size={16} />
@@ -571,18 +677,16 @@ export function MailPane({
             />
           ) : (
             <div className="reader-placeholder">
-              {reading ? <Spinner /> : <MailOpen size={34} strokeWidth={1.4} />}
-              {reading
-                ? t("加载正文…", "Loading message…")
-                : t("选择一封邮件开始阅读", "Select a message to read")}
+              <MailOpen size={34} strokeWidth={1.4} />
+              {t("选择一封邮件开始阅读", "Select a message to read")}
             </div>
           )}
         </section>
       )}
-      {(menuBusy || (reading && (!layout.split || details))) && (
+      {menuBusy && (
         <div className="reading-status">
           <Spinner />
-          {menuBusy ? t("正在处理…", "Working…") : t("加载正文…", "Loading message…")}
+          {t("正在处理…", "Working…")}
         </div>
       )}
     </section>

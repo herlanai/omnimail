@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -37,8 +39,104 @@ func TestPOPWatchBacklog(t *testing.T) {
 		}
 	}
 	if len(updates) != 1 || updates[0].Email != popAddress || updates[0].NewCount != 2 ||
-		updates[0].Latest.ID != "pop-5" || updates[0].Latest.Body != "" || len(updates[0].Latest.Attachments) != 0 {
+		updates[0].LatestID != "pop-5" || updates[0].Latest.ID != updates[0].LatestID ||
+		updates[0].Latest.Body != "" || len(updates[0].Latest.Attachments) != 0 {
 		t.Fatalf("expected one update with only the two new unread messages: %+v", updates)
+	}
+}
+
+func TestNotificationOpensExactArrivalAfterRestart(t *testing.T) {
+	s, ctx := popService(t), t.Context()
+	q := MailQuery{Email: popAddress, Folder: "inbox"}
+	var update MailUpdate
+	s.OnMail = func(u MailUpdate) { update = u }
+	deliver := func(messages ...mailbox.Message) {
+		t.Helper()
+		result := s.list(ctx, q, func(context.Context, mailbox.Account, map[string]bool) ([]mailbox.Message, error) {
+			return messages, nil
+		})
+		if result.Error != "" {
+			t.Fatal(result.Error)
+		}
+	}
+	deliver(popLetter(1))
+	if update.NewCount != 0 || update.NotificationID != "" || update.LatestID != "" {
+		t.Fatal("unexpected alert during initial sync")
+	}
+	deliver(popLetter(3), popLetter(2))
+	target := update.NotificationID
+	if target == "" || strings.Contains(target, popAddress) || update.LatestID != "pop-3" || update.NewCount != 2 {
+		t.Fatal("missing or incorrect target")
+	}
+	deliver(popLetter(4))
+	reject := func(mailbox.Message, Prefs) error {
+		t.Fatal("unexpected reader launch")
+		return nil
+	}
+	if s.OpenNotification(ctx, target, reject) == nil {
+		t.Fatal("web preview opened a desktop window")
+	}
+	desktop, err := New(s.dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changes []MailUpdate
+	desktop.OnMail = func(u MailUpdate) { changes = append(changes, u) }
+	launchError := errors.New("failed to launch")
+	if err := desktop.OpenNotification(ctx, target, func(mailbox.Message, Prefs) error {
+		return launchError
+	}); !errors.Is(err, launchError) || len(changes) != 0 {
+		t.Fatal("failed reader changed the mailbox", err)
+	}
+	opened := false
+	if err := desktop.OpenNotification(ctx, target, func(m mailbox.Message, p Prefs) error {
+		if !m.Unread || m.ID != "pop-3" || m.To != popAddress || m.Body != popLetter(3).Body || len(changes) != 0 {
+			t.Fatal("incorrect message or marked read before display")
+		}
+		opened = true
+		return nil
+	}); err != nil || !opened {
+		t.Fatal("did not open the original notification", err)
+	}
+	if len(changes) != 1 || changes[0].Email != popAddress || changes[0].NewCount != 0 || changes[0].LatestID != "" {
+		t.Fatal("expected a silent badge refresh after opening")
+	}
+	q.Cached = true
+	rows := desktop.List(ctx, q).Messages
+	if len(rows) != 4 || !rows[0].Unread || rows[1].Unread || !rows[2].Unread || !rows[3].Unread {
+		t.Fatal("wrong read flags")
+	}
+	if res := desktop.Action(ctx, ActionInput{Email: popAddress, Folder: "inbox", ID: "pop-3", Action: "trash"}); res.Error != "" {
+		t.Fatal(res.Error)
+	}
+	for _, stale := range []string{target, "pop-4", "mail-wrong:pop-4", update.NotificationID + "-bogus"} {
+		if desktop.OpenNotification(ctx, stale, reject) == nil {
+			t.Fatal("opened removed or invalid target")
+		}
+	}
+}
+
+func TestNotificationDoesNotFollowRecreatedAccount(t *testing.T) {
+	s := popService(t)
+	d := s.read()
+	id := d.notificationID(popAddress, "pop-1")
+	if res := s.Disconnect(t.Context(), RemoveInput{Email: popAddress}); res.Error != "" {
+		t.Fatal(res.Error)
+	}
+	if res := s.storeAccount(d.Servers[popAddress], "Replacement", accountSecret{Password: "replacement"}); res.Error != "" {
+		t.Fatal(res.Error)
+	}
+	m := popLetter(1)
+	m.Full = true
+	if err := s.changeMail(popAddress, []mailbox.Message{m}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.desktop = true
+	if err := s.OpenNotification(t.Context(), id, func(mailbox.Message, Prefs) error {
+		t.Fatal("old notification opened the replacement mailbox")
+		return nil
+	}); err == nil {
+		t.Fatal("accepted stale notification")
 	}
 }
 
@@ -60,6 +158,9 @@ func TestIMAPWatchCheckpoint(t *testing.T) {
 		}
 		if err := s.refreshIMAP(t.Context(), d, email, "inbox", list, r); err != nil || r.update.NewCount != want {
 			t.Fatalf("UIDVALIDITY %d, UIDs %v: notified %d, want %d: %v", validity, uids, r.update.NewCount, want, err)
+		}
+		if want > 0 && r.update.LatestID != fmt.Sprintf("imap-%d-%032x", uids[0], validity) {
+			t.Fatalf("targeted the wrong IMAP message %q", r.update.LatestID)
 		}
 	}
 	refresh(3, 9, 0, 9, 8)

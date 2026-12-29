@@ -12,24 +12,48 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing/fstest"
 	"time"
 
 	"github.com/herlanai/omnigo"
 	brand "github.com/herlanai/omnimail/assets"
+	"github.com/herlanai/omnimail/internal/mailbox"
+	"github.com/herlanai/omnimail/internal/service"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
-// ReaderInput is a snapshot of the visible text, never an account, full
-// mailbox object, attachment or HTML document.
+// Only visible headers, text, the optional summary and sanitized fragment cross the pipe.
 type ReaderInput struct {
-	Subject string `json:"subject"`
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Date    string `json:"date"`
-	Body    string `json:"body"`
-	Dark    bool   `json:"dark"`
-	Glaze   string `json:"glaze"`
-	English bool   `json:"english"`
+	Subject  string `json:"subject"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Date     string `json:"date"`
+	Body     string `json:"body"`
+	Summary  string `json:"summary,omitempty"`
+	RichBody string `json:"richBody,omitempty"`
+	Reflow   bool   `json:"reflow,omitempty"`
+	Dark     bool   `json:"dark"`
+	Glaze    string `json:"glaze"`
+	English  bool   `json:"english"`
+}
+
+func readerSnapshot(r ReaderRequest, m mailbox.Message, p service.Prefs) ReaderInput {
+	snapshot := ReaderInput{
+		Subject: m.Subject, From: m.From, To: m.To, Date: m.Date.Local().Format("2006-01-02 15:04"),
+		Body: m.Body, Summary: strings.TrimSpace(r.Summary), Glaze: p.Glaze, Dark: p.Dark, English: r.English,
+	}
+	if !r.Plain {
+		snapshot.Reflow = r.Reflow
+		snapshot.RichBody = m.RichBody
+		if snapshot.RichBody == "" {
+			// Local drafts may have editor HTML only. Never pass that source through.
+			snapshot.RichBody = mailbox.SafeHTML(m.HTML)
+		}
+	}
+	return snapshot
 }
 
 const readerLimit = 16 << 20
@@ -132,14 +156,120 @@ func runReader() error {
 	})
 }
 
+func readerFragment(r ReaderInput) template.HTML {
+	// The -reader pipe is an input boundary. Rebuild even cached fragments
+	// using the same allowlist as incoming mail before treating them as HTML.
+	clean := mailbox.SafeHTML(r.RichBody)
+	if clean == "" || !r.Reflow {
+		return template.HTML(clean)
+	}
+
+	nodes, err := html.ParseFragment(strings.NewReader(clean), &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body})
+	if err != nil {
+		return ""
+	}
+	var out strings.Builder
+	for _, n := range nodes {
+		reflowReaderNode(n, false)
+		if err := html.Render(&out, n); err != nil {
+			return ""
+		}
+	}
+	return template.HTML(out.String())
+}
+
+// Repeated columns (e.g. itinerary labels and times) must stay aligned even
+// in a presentation table. Count direct cells only, not nested data grids.
+func readerStackTable(table *html.Node) bool {
+	var role string
+	for _, a := range table.Attr {
+		if a.Key == "role" {
+			role = a.Val
+		}
+	}
+	if role == "table" {
+		return false
+	}
+	rows, multi := 0, 0
+	for group := range table.ChildNodes() {
+		if role == "" && (group.DataAtom == atom.Thead || group.DataAtom == atom.Caption) {
+			return false
+		}
+		for row := range group.ChildNodes() {
+			if row.DataAtom != atom.Tr {
+				continue
+			}
+			rows++
+			cells := 0
+			for cell := range row.ChildNodes() {
+				if role == "" && cell.DataAtom == atom.Th {
+					return false
+				}
+				if cell.DataAtom == atom.Td || cell.DataAtom == atom.Th {
+					cells++
+				}
+			}
+			if cells > 1 {
+				multi++
+				if multi >= 2 {
+					return false
+				}
+			}
+		}
+	}
+	// Legacy newsletters often use unmarked single-column wrapper tables.
+	if role == "presentation" || multi == 0 || (rows == 1 && table.Parent != nil && table.Parent.DataAtom == atom.Td) {
+		return true
+	}
+	for n := range table.Descendants() {
+		if n.DataAtom == atom.Table {
+			return true
+		}
+	}
+	return false
+}
+
+// Strip presentation attributes only from this copy. Keep semantic tags,
+// text direction, table spans and verified images. Suppress layout spacers
+// without dropping empty cells that define columns in actual data tables.
+func reflowReaderNode(n *html.Node, layout bool) bool {
+	if n.Type == html.TextNode {
+		return strings.Trim(n.Data, " \t\r\n\u00a0\u200b\u200c\u200d\u2060\ufeff") != ""
+	}
+	n.Attr = slices.DeleteFunc(n.Attr, func(a html.Attribute) bool {
+		return a.Key == "style" || a.Key == "width" || a.Key == "height"
+	})
+	if n.DataAtom == atom.Table {
+		layout = readerStackTable(n)
+		if layout {
+			n.Attr = append(n.Attr, html.Attribute{Key: "class", Val: "stack"})
+		}
+	}
+	visible := n.DataAtom == atom.Img || n.DataAtom == atom.Hr || (n.DataAtom == atom.Table && !layout)
+	for child := n.FirstChild; child != nil; {
+		next := child.NextSibling
+		if reflowReaderNode(child, layout) {
+			visible = true
+		} else if layout && (child.DataAtom == atom.Tr || child.DataAtom == atom.Td || child.DataAtom == atom.Th) {
+			n.RemoveChild(child)
+		}
+		child = next
+	}
+	return visible
+}
+
 func readerPage(r ReaderInput) (http.Handler, error) {
+	data := struct {
+		ReaderInput
+		Formatted template.HTML
+	}{r, readerFragment(r)}
 	var buf bytes.Buffer
-	if err := readerTemplate.Execute(&buf, r); err != nil {
+	if err := readerTemplate.Execute(&buf, data); err != nil {
 		return nil, errReader
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -176,15 +306,58 @@ main { flex:1; min-height:0; overflow:auto; padding:10px clamp(16px,4.5vw,40px) 
 article { max-width:760px; margin:auto; border-radius:26px; padding:clamp(22px,5.5vw,48px);
   background:var(--base); background:color-mix(in srgb,var(--glaze) 28%,var(--base));
   box-shadow:inset 1px 1px 1px var(--edge), inset -1px -1px 2px var(--shade), 1px 3px 6px var(--shade), 6px 12px 30px var(--shade) }
+{{if .Summary}}
+.ai-summary { margin-top:20px; border-radius:16px;
+  background:linear-gradient(145deg,light-dark(#f7f3ff,#332e40),light-dark(#ede7f5,#2c2836));
+  box-shadow:inset 1px 1px 1px var(--edge), inset -1px -1px 2px var(--shade), 1px 2px 4px var(--shade) }
+.ai-summary summary { display:flex; align-items:center; gap:8px; padding:11px 16px; border-radius:inherit;
+  color:light-dark(#69558f,#d0bdf6); font-size:13px; font-weight:630; cursor:pointer;
+  list-style:none; -webkit-user-select:none; user-select:none }
+.ai-summary summary::-webkit-details-marker { display:none }
+.ai-summary summary::after { content:""; width:6px; height:6px; margin-left:auto; margin-right:3px;
+  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(-45deg) }
+.ai-summary[open] summary::after { transform:translateY(-2px) rotate(45deg) }
+.ai-summary p { margin:0; padding:0 16px 14px; white-space:pre-wrap; unicode-bidi:plaintext; line-height:1.65 }
+.ai-summary + :is(.message,.formatted) { margin-top:20px }
+{{end}}
 header { display:flex; align-items:flex-start; gap:18px }
-h1 { flex:1; min-width:0; font-size:clamp(20px,3vw,25px); letter-spacing:-.025em; line-height:1.42; margin:5px 0 0; font-weight:640 }
+header > h1 { flex:1; min-width:0; font-size:clamp(20px,3vw,25px); letter-spacing:-.025em; line-height:1.42; margin:5px 0 0; font-weight:640 }
 .stamp { flex:none; width:44px; height:44px; display:grid; place-items:center; border-radius:15px;
   color:var(--muted); background:linear-gradient(145deg,var(--button),var(--glaze));
   box-shadow:inset 1px 1px 1px var(--edge),inset -1px -2px 2px var(--shade), 1px 3px 5px var(--shade) }
-dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:5px 18px; margin:24px 0; color:var(--muted); font-size:13px }
-dd { margin:0; color:var(--ink); unicode-bidi:plaintext }
-hr { margin:0; border:0; height:1px; background:var(--line); box-shadow:0 1px var(--edge) }
+article > dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:5px 18px; margin:24px 0; color:var(--muted); font-size:13px }
+article > dl > dd { margin:0; color:var(--ink); unicode-bidi:plaintext }
+article > hr { margin:0; border:0; height:1px; background:var(--line); box-shadow:0 1px var(--edge) }
 .message { margin:26px 0 0; font-size:16px; line-height:1.85; white-space:pre-wrap; unicode-bidi:plaintext; tab-size:4 }
+.formatted { margin-top:26px; overflow:auto; font-size:16px; line-height:1.5; unicode-bidi:isolate }
+.formatted:has([style*="color:"]) { color-scheme:light; color:#202124; background:#fff }
+.formatted :is(table,div,figure,img) { max-width:100% }
+.formatted table[role="presentation"] { border-spacing:0 }
+.formatted :is(td,th) { overflow-wrap:anywhere }
+.formatted img { height:auto }
+.formatted pre { white-space:pre-wrap }
+.reflow { line-height:1.75; color:var(--ink) }
+.reflow :is(h1,h2,h3,h4,h5,h6) { font-size:1.05em; line-height:1.4; margin:1em 0 .5em }
+.reflow h1 { font-size:1.35em }
+.reflow h2 { font-size:1.18em }
+.reflow :is(p,ul,ol,figure,pre,blockquote) { margin:0 0 .9em }
+.reflow :is(ul,ol) { padding-inline-start:1.5em }
+.reflow blockquote { padding-inline-start:1em; border-inline-start:3px solid var(--line); color:var(--muted) }
+.reflow :is(center,th) { text-align:start }
+.reflow mark { background:none; color:inherit; font-weight:600 }
+.reflow table { border-collapse:collapse }
+.reflow table.stack,
+.reflow table.stack > :is(thead,tbody,tfoot),
+.reflow table.stack > * > tr,
+.reflow table.stack > * > tr > :is(td,th) { display:block; padding:0 }
+.reflow table.stack > * > tr + tr,
+.reflow table.stack > * > tr > :is(td,th) + :is(td,th) { margin-top:.8em }
+.reflow table:not(.stack) { width:100% }
+.reflow table[role="presentation"]:not(.stack) { table-layout:fixed }
+.reflow table[role="presentation"]:not(.stack) > * > tr + tr > :is(td,th) { padding-top:.5em }
+.reflow table:not(.stack,[role="presentation"]) > * > tr > :is(td,th) { border:1px solid var(--line); padding:5px 10px }
+.reflow :is(td,th) > :first-child { margin-top:0 }
+.reflow :is(td,th) > :last-child { margin-bottom:0 }
 </style>
 </head>
 <body>
@@ -202,7 +375,16 @@ hr { margin:0; border:0; height:1px; background:var(--line); box-shadow:0 1px va
 {{if .Date}}<dt>{{if .English}}Date{{else}}时间{{end}}</dt><dd>{{.Date}}</dd>{{end}}
 </dl>
 <hr>
+{{if .Summary}}<details class="ai-summary" open>
+<summary><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+<path d="M10 3c1.1 7.6 1.9 8.4 9 9.5-7.1 1.1-7.9 1.9-9 9.5-1.1-7.6-1.9-8.4-9-9.5C8.1 11.4 8.9 10.6 10 3ZM19 2v6m-3-3h6"/></svg>
+{{if .English}}AI summary{{else}}AI 摘要{{end}}</summary>
+<p dir="auto">{{.Summary}}</p>
+</details>
+{{end -}}
+{{if .Formatted}}<div class="formatted{{if .Reflow}} reflow{{end}}">{{.Formatted}}</div>{{else}}
 <div class="message">{{if .Body}}{{.Body}}{{else if .English}}(No plain text to display){{else}}（没有可显示的纯文本内容）{{end}}</div>
+{{end}}
 </article>
 </main>
 </body>

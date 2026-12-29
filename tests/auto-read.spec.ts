@@ -5,7 +5,7 @@ const email = "reader@demo.invalid"
 const folder = "inbox"
 const first = { email, folder, id: "imap-1", action: "read" }
 
-async function openInbox(page: Page, failBody = false) {
+async function openInbox(page: Page, { failBody = false, withFolders = false } = {}) {
   const messages = ["设计评审", "周五会议"].map((subject, index) => ({
     id: "imap-" + (index + 1),
     folder,
@@ -18,6 +18,14 @@ async function openInbox(page: Page, failBody = false) {
     starred: false,
     preview: subject + "摘要",
   }))
+  if (withFolders) {
+    for (const [folder, count] of Object.entries({ inbox: 50, subscriptions: 24, promotions: 1 })) {
+      for (let i = 1; i <= count; i++) {
+        messages.push({ ...messages[0], folder, id: folder + i, subject: "设计周刊 · " + i })
+      }
+    }
+  }
+  const unread = (name: string) => messages.filter((m) => m.folder === name && m.unread).length
   const actions: Services["mail.action"]["input"][] = []
   const pending = new Map<string, Route>()
   const reads: string[] = []
@@ -33,8 +41,11 @@ async function openInbox(page: Page, failBody = false) {
             email,
             name: "林沐",
             local: false,
-            unread: messages.filter((m) => m.unread).length,
-            drafts: 0,
+            unread: unread("inbox"),
+            drafts: withFolders ? 3 : 0,
+            unreadByFolder: withFolders
+              ? { subscriptions: unread("subscriptions"), promotions: unread("promotions") || undefined }
+              : undefined,
             server: { email, protocol: "imap", host: "imap.demo.invalid", port: 993 },
           },
         ],
@@ -46,7 +57,7 @@ async function openInbox(page: Page, failBody = false) {
       })
     if (method === "mail.list") {
       if (!params.cached) syncs++
-      return respond({ messages, error: "" })
+      return respond({ messages: messages.filter((m) => m.folder === params.folder), error: "" })
     }
     const message = messages.find((m) => m.id === params.id)!
     if (method === "mail.read") {
@@ -89,12 +100,54 @@ async function openInbox(page: Page, failBody = false) {
   await expect(refreshButton).toBeEnabled()
   const rows = page.locator(".mail-row")
   const count = inbox.locator(".count")
-  await expect(count).toHaveText("2")
-  await expect(page.locator(".mail-row.unread")).toHaveCount(2)
+  await expect(count).toHaveText(String(unread("inbox")))
+  await expect(page.locator(".mail-row.unread")).toHaveCount(unread("inbox"))
   expect(reads).toEqual([])
   expect(actions).toEqual([])
   return { rows, count, actions, acknowledge, refresh, inbox }
 }
+
+test("sidebar counts update only the opened folder and restore a failed read", async ({ page }, info) => {
+  const { rows, count, acknowledge, refresh } = await openInbox(page, { withFolders: true })
+  const nav = page.getByRole("navigation")
+  const subscriptions = nav.getByRole("button", { name: /^订阅/ })
+  const promotions = nav.getByRole("button", { name: /^广告邮件/ })
+  const subscribed = subscriptions.locator(".count")
+  const promoted = promotions.locator(".count")
+  await expect(count).toHaveText("52")
+  await expect(subscribed).toHaveText("24")
+  await expect(promoted).toHaveText("1")
+  await expect(nav.getByRole("button", { name: /^星标邮件/ }).locator(".count")).toHaveCount(0)
+  await page
+    .locator("aside")
+    .screenshot({ path: info.outputPath("folder-badges.png"), animations: "disabled" })
+
+  await subscriptions.click()
+  await expect(rows).toHaveCount(24)
+  await rows.first().click()
+  await expect(subscribed).toHaveText("23")
+  await expect(count).toHaveText("52")
+  await refresh()
+  await expect(subscribed).toHaveText("23")
+  await acknowledge("subscriptions1")
+  await refresh()
+  await expect(subscribed).toHaveText("23")
+
+  await promotions.click()
+  await expect(rows).toHaveCount(1)
+  await rows.click()
+  await expect(promoted).toHaveCount(0)
+  await acknowledge("promotions1", "无法更新邮件状态，请刷新列表后重试")
+  await expect(promoted).toHaveText("1")
+  await expect(rows).toHaveClass(/unread/)
+  await rows.click()
+  await acknowledge("promotions1")
+  await refresh()
+  await expect(promoted).toHaveCount(0)
+  await expect(subscribed).toHaveText("23")
+  await expect(count).toHaveText("52")
+  await expect(nav.getByRole("button", { name: /^草稿箱/ }).locator(".count")).toHaveText("3")
+})
 
 test("opening IMAP mail clears its dot before server confirmation and respects manual unread", async ({
   page,
@@ -188,7 +241,7 @@ test("when the flag update fails the message stays open and the unread marker ca
 })
 
 test("an unsuccessful IMAP body fetch leaves the message unread", async ({ page }) => {
-  const { rows, count, actions } = await openInbox(page, true)
+  const { rows, count, actions } = await openInbox(page, { failBody: true })
   await rows.first().click()
   await expect(page.getByRole("alert")).toContainText("读取邮件失败")
   await expect(rows.first()).toHaveClass(/unread/)

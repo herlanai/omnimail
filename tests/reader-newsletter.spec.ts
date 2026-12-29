@@ -71,16 +71,18 @@ for (const dark of [false, true]) {
     await expect(heading).toHaveText(headline)
     expect((await article.textContent())?.split(intro)).toHaveLength(2)
     await expect(article).not.toContainText("Hidden text")
-    await expect(article.locator("table")).toHaveCount(1)
+    await expect(article.locator("table.reader-layout")).toHaveCount(4)
+    await expect(article.locator(".reader-table > table")).toHaveCount(1)
     await expect(article.locator(".reader-table")).toHaveCount(1)
     await expect(article.getByRole("columnheader", { name: "Model" })).toBeVisible()
     expect(await article.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     expect(await heading.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThanOrEqual(
-      dark ? 18 : 22,
+      dark ? 24 : 42,
     )
     const width = await article.evaluate((el) => el.clientWidth)
     expect(await heading.evaluate((el) => el.clientWidth)).toBeGreaterThan(width * 0.85)
-    if (dark) await expect(article.locator("[style*=color]")).toHaveCount(0)
+    await expect(heading).toHaveCSS("color", "rgb(34, 34, 34)")
+    await expect(article.locator(".reader-layout").nth(1)).toHaveCSS("background-color", "rgb(255, 255, 255)")
     expect(blocked).toEqual([])
     await page.screenshot({
       path: info.outputPath(dark ? "newsletter-dark.png" : "newsletter.png"),

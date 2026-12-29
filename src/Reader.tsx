@@ -1,5 +1,14 @@
 import { useId, useMemo, useState, type ReactNode } from "react"
-import { Avatar, Button, Dialog, IconButton, Popover, SegmentedControl, Surface } from "@openvibekit/ceraui"
+import {
+  Avatar,
+  Button,
+  Dialog,
+  IconButton,
+  Popover,
+  SegmentedControl,
+  Skeleton,
+  Surface,
+} from "@openvibekit/ceraui"
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,6 +23,7 @@ import {
   MailOpen,
   Megaphone,
   PenLine,
+  RefreshCw,
   Reply,
   Rss,
   ShieldAlert,
@@ -27,15 +37,22 @@ import { call, getError, type Letter, type Message, type Session } from "./api"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
 import { destinations, messageLetter, type MailAction } from "./mail-actions"
+import { MailMenuItem } from "./MailContextMenu"
 import type { Folder } from "./MailPane"
-import { ReaderAI, readerText } from "./ReaderAI"
+import { ReaderAI, ReaderSummary, readerText } from "./ReaderAI"
 import { formattedBody, plainBody, ReaderBody } from "./ReaderBody"
 import { ReaderAttachments } from "./ReaderAttachments"
+import readerHTML from "./reader-html.css?inline"
 import "./reader.css"
 
 type Props = {
   m: Message
+  summary?: string
+  onSummary: (text: string) => void
+  preview?: { error?: string; retry: () => void }
+  files?: { error: string; retry: () => void }
   onAction: (action: MailAction) => Promise<void>
+  reloadLayout?: () => Promise<void>
   menuBusy: boolean
   folder: Folder
   session: Session
@@ -71,8 +88,12 @@ export function openPreview() {
 
 export function previewWindow(
   m: Message,
-  dark: boolean,
-  rich: DocumentFragment | null,
+  {
+    dark,
+    en,
+    rich,
+    summary,
+  }: { dark: boolean; en: boolean; rich: DocumentFragment | null; summary?: string },
   view = openPreview(),
 ) {
   if (!view) return false
@@ -89,33 +110,98 @@ export function previewWindow(
   meta.style.cssText = "opacity:.68;font-size:14px;margin-bottom:2em"
   const style = doc.createElement("style")
   style.textContent = `
+    ${readerHTML}
     img,table{max-width:100%;height:auto}
     .reader-table{overflow-x:auto;overflow-wrap:break-word}
     a{color:inherit;text-underline-offset:3px}
-    table{border-collapse:collapse}
-    th,td{border:1px solid #8885;padding:5px 10px}
+    table:not(.reader-layout){border-collapse:collapse}
+    :is(th,td):not(.reader-layout-cell){border:1px solid #8885;padding:5px 10px}
     blockquote{margin:1em 0;border-left:3px solid #8885;padding-left:1em}
     pre{white-space:pre-wrap}
+    .summary{margin:0 0 20px;padding:12px 16px;border:1px solid #987bc42b;background:#987bc414;border-radius:16px;font-size:14px}
+    .summary summary{font-weight:600;color:${dark ? "#c9b5f3" : "#705499"};cursor:pointer}
+    .summary p{white-space:pre-wrap;margin:6px 0 0}
   `
   doc.head.append(style)
-  if (!rich) text.style.whiteSpace = "pre-wrap"
+  doc.body.append(title, meta)
+  if (summary) {
+    meta.style.cssText += ";border-bottom:1px solid #8884;padding-bottom:16px;margin-bottom:18px"
+    const card = doc.createElement("details")
+    card.className = "summary"
+    card.open = true
+    const label = doc.createElement("summary")
+    label.textContent = en ? "AI summary" : "AI 摘要"
+    const content = doc.createElement("p")
+    content.dir = "auto"
+    content.textContent = summary
+    card.append(label, content)
+    doc.body.append(card)
+  }
+  if (rich) text.className = "reader-body reader-formatted"
+  else text.style.whiteSpace = "pre-wrap"
   text.append(doc.importNode(rich || plainBody(m.body || m.preview), true))
-  doc.body.append(title, meta, text)
+  doc.body.append(text)
   return true
 }
 
-export function Reader({ m, onAction, menuBusy, folder, session, navigation, back, compose, reply }: Props) {
+function ReaderPreview({ text, error, retry }: NonNullable<Props["preview"]> & { text: string }) {
+  const { t } = useLocale()
+  return (
+    <div className="reader-preview" aria-busy={!error}>
+      {text && (
+        <p className="reader-preview-text" dir="auto">
+          {text}
+        </p>
+      )}
+      {error ? (
+        <div className="reader-preview-error">
+          <p role="alert">{error}</p>
+          <Button size="sm" onClick={retry}>
+            <RefreshCw size={14} />
+            {t("重试", "Retry")}
+          </Button>
+        </div>
+      ) : (
+        <div className="reader-preview-loading" role="status">
+          <Skeleton />
+          <Skeleton />
+          <Skeleton />
+          <span>{t("正在加载正文…", "Loading message…")}</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function Reader({
+  m,
+  summary,
+  onSummary,
+  preview,
+  files,
+  onAction,
+  reloadLayout,
+  menuBusy,
+  folder,
+  session,
+  navigation,
+  back,
+  compose,
+  reply,
+}: Props) {
   const { en, t } = useLocale()
   const { email, local } = session.account
   const [working, setBusy] = useState(false)
-  const busy = working || menuBusy
+  const busy = working || menuBusy || !!preview
   const [error, setError] = useState("")
   const [info, setInfo] = useState(false)
   const detailsId = useId()
   const [plain, setPlain] = useState(false)
   const [dialog, setDialog] = useState<"use" | "translate" | "ai">()
+  const [summaryVersion, setSummaryVersion] = useState(0)
   const [translation, setTranslation] = useState<{ language: string; text: string }>()
-  const [target, setTarget] = useState(/[\u3400-\u9fff]/.test(m.body) ? "en" : "zh")
+  const [chosenLanguage, setTarget] = useState<string>()
+  const target = chosenLanguage ?? (/[\u3400-\u9fff]/.test(m.body) ? "en" : "zh")
   const [copied, setCopied] = useState(false)
   const query = { email, folder, id: m.id }
   const subject = m.subject || t("无主题", "No subject")
@@ -125,8 +211,9 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
   const model = session.state.model.name
   const demo = local && !model && target === "en" ? demoEnglish[m.id] : undefined
   const body = m.body || m.preview
-  const dark = session.state.prefs.dark
-  const formatted = useMemo(() => formattedBody(m.richBody, dark), [m.richBody, dark])
+  const { dark, reflow } = session.state.prefs
+  const source = preview ? undefined : m.richBody
+  const formatted = useMemo(() => formattedBody(source, dark, reflow), [source, dark, reflow])
   const rich = plain ? null : formatted
   const moves = destinations(folder)
   const name = m.fromName || m.from
@@ -159,8 +246,8 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
   }
   function showReader() {
     void run(async () => {
-      if (session.state.desktop) await call("mail.reader", { query, english: en })
-      else if (!previewWindow(m, dark, rich))
+      if (session.state.desktop) await call("mail.reader", { query, english: en, plain, reflow, summary })
+      else if (!previewWindow(m, { dark, en, rich, summary }))
         throw new Error(t("请允许打开阅读窗口", "Allow pop-ups to open the reader."))
     })
   }
@@ -188,7 +275,7 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
     setDialog(undefined)
     session.settings("model")
   }
-  function tool(label: string, Icon: typeof Reply, fn: () => void, active?: boolean) {
+  function tool(label: string, Icon: typeof Reply, fn: () => void, active?: boolean, disabled = false) {
     return (
       <IconButton
         size="sm"
@@ -196,7 +283,7 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
         aria-pressed={active}
         title={label}
         aria-label={label}
-        disabled={busy}
+        disabled={busy || disabled}
         onClick={fn}
       >
         <Icon size={18} />
@@ -210,14 +297,14 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
           variant="ghost"
           className="reader-back"
           aria-label={t("返回列表", "Back to list")}
-          disabled={busy}
+          disabled={working || menuBusy}
           onClick={back}
         >
           <ArrowLeft size={17} />
           <span>{t("返回列表", "Back to list")}</span>
         </Button>
         {navigation && (
-          <div className="reader-navigation" inert={busy}>
+          <div className="reader-navigation" inert={working || menuBusy}>
             {navigation}
           </div>
         )}
@@ -235,7 +322,7 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
             <span>{t("AI 助手", "AI assistant")}</span>
           </Button>
           {!isDraft && tool(t("回复", "Reply"), Reply, () => newLetter(false))}
-          {!isDraft && tool(t("转发", "Forward"), Forward, () => newLetter(true))}
+          {!isDraft && tool(t("转发", "Forward"), Forward, () => newLetter(true), undefined, !!files)}
           {tool(
             m.unread ? t("标为已读", "Mark as read") : t("标为未读", "Mark as unread"),
             m.unread ? MailOpen : Mail,
@@ -246,7 +333,7 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
           <Popover
             role="menu"
             align="end"
-            className="reader-menu"
+            className="mail-menu reader-menu"
             aria-label={t("邮件菜单", "Message menu")}
             triggerProps={{
               variant: "ghost",
@@ -258,18 +345,16 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
             trigger={<Ellipsis size={19} />}
           >
             {(close) => {
-              const item = (Icon: typeof Reply, label: string, fn: () => void) => (
-                <button
-                  className="menu-option"
-                  role="menuitem"
-                  onClick={() => {
+              const item = (Icon: typeof Reply, label: string, fn: () => void, destructive = false) => (
+                <MailMenuItem
+                  icon={Icon}
+                  label={label}
+                  destructive={destructive}
+                  onSelect={() => {
                     close()
                     fn()
                   }}
-                >
-                  <Icon size={17} />
-                  {label}
-                </button>
+                />
               )
               return (
                 <>
@@ -281,8 +366,16 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
                   {item(Sparkles, t("用这封邮件…", "Use this message…"), () => show("use"))}
                   <hr />
                   {item(Languages, t("翻译邮件", "Translate message"), () => show("translate"))}
+                  {!reflow &&
+                    reloadLayout &&
+                    item(RefreshCw, t("重新加载原信排版", "Reload original formatting"), () => {
+                      void run(async () => {
+                        await reloadLayout()
+                        setPlain(false)
+                      })
+                    })}
                   {moves.junk && item(ShieldAlert, t("移入垃圾邮件", "Move to Spam"), () => act("junk"))}
-                  {moves.trash && item(Trash2, t("移入已删除", "Move to Trash"), () => act("trash"))}
+                  {moves.trash && item(Trash2, t("移入已删除", "Move to Trash"), () => act("trash"), true)}
                 </>
               )
             }}
@@ -295,7 +388,11 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
           <div className="reading-head">
             <h2 dir="auto">{subject}</h2>
             {isDraft ? (
-              <Button size="sm" onClick={() => compose(messageLetter(m, email, "edit", en))}>
+              <Button
+                size="sm"
+                disabled={busy || !!files}
+                onClick={() => compose(messageLetter(m, email, "edit", en))}
+              >
                 <PenLine size={15} />
                 {t("编辑草稿", "Edit draft")}
               </Button>
@@ -366,7 +463,8 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
             </dl>
           )}
           <hr />
-          {translation && (
+          {summary && <ReaderSummary key={summaryVersion} text={summary} reveal={summaryVersion > 0} />}
+          {!preview && translation && (
             <div className="translated">
               <div>
                 <Languages size={16} />
@@ -384,10 +482,25 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
               <p className="message-body">{translation.text}</p>
             </div>
           )}
-          <ReaderBody rich={rich} text={body} />
-          {m.warning && <p role="alert">{feedback(m.warning, en)}</p>}
-          {!!m.attachments?.length && <ReaderAttachments files={m.attachments} />}
-          {!isDraft && (
+          {preview ? <ReaderPreview {...preview} text={m.preview} /> : <ReaderBody rich={rich} text={body} />}
+          {!preview && m.warning && <p role="alert">{feedback(m.warning, en)}</p>}
+          {files && (
+            <div className="reader-files">
+              {files.error ? (
+                <div className="reader-preview-error">
+                  <p role="alert">{files.error}</p>
+                  <Button size="sm" onClick={files.retry}>
+                    <RefreshCw size={14} />
+                    {t("重新加载附件", "Retry attachments")}
+                  </Button>
+                </div>
+              ) : (
+                <h3 role="status">{t("正在加载附件…", "Loading attachments…")}</h3>
+              )}
+            </div>
+          )}
+          {!preview && !!m.attachments?.length && <ReaderAttachments files={m.attachments} />}
+          {!preview && !isDraft && (
             <Button
               size="sm"
               className="ai-reply"
@@ -405,6 +518,12 @@ export function Reader({ m, onAction, menuBusy, folder, session, navigation, bac
           subject={subject}
           body={m.body}
           model={model}
+          summary={summary}
+          onSummary={(text) => {
+            onSummary(text)
+            setDialog(undefined)
+            setSummaryVersion((version) => version + 1)
+          }}
           configure={configure}
           close={() => setDialog(undefined)}
           composeReply={

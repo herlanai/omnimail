@@ -71,20 +71,6 @@
   box-shadow: var(--ce-tiny-inset);
   color: var(--ce-ink);
 }
-.ce-surface.reader-menu {
-  width: 207px;
-  padding: 7px;
-  border-radius: 21px;
-}
-.reader-menu hr {
-  margin: 5px 10px;
-}
-.ce-surface.reader-menu .menu-option {
-  font-size: 14px;
-  padding: 10px 12px;
-  gap: 12px;
-}
-.reader-menu .menu-option svg,
 .ai-reply svg {
   color: var(--dim);
 }
@@ -191,6 +177,53 @@
   user-select: text;
   -webkit-user-select: text;
 }
+.reader-preview {
+  overflow-wrap: anywhere;
+}
+.reader-preview-text {
+  color: var(--dim);
+  font-size: 15px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+}
+.reader-preview-text + div {
+  margin-top: 18px;
+}
+.reader-preview-loading {
+  display: grid;
+  gap: 15px;
+  color: var(--ce-muted);
+  font-size: 12.5px;
+}
+.reader-preview-loading .ce-skeleton {
+  height: 11px;
+}
+.reader-preview-loading .ce-skeleton:nth-child(2) {
+  width: 91%;
+}
+.reader-preview-loading .ce-skeleton:nth-child(3) {
+  width: 57%;
+}
+.reader-preview-loading span {
+  margin-top: 5px;
+}
+.reader-preview-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* The real header is immediate. Avoid flashing placeholders on cache hits. */
+  .reader-preview-loading {
+    animation: reader-preview-in 160ms ease-out 110ms backwards;
+  }
+}
+@keyframes reader-preview-in {
+  from {
+    opacity: 0;
+  }
+}
 .reader-body {
   display: flow-root;
   overflow-x: auto;
@@ -221,7 +254,7 @@
 .reader-body :is(ul, ol) {
   padding-inline-start: 1.5em;
 }
-.reader-body :is(li, td, th) p {
+.reader-body :is(li, td:not(.reader-layout-cell), th:not(.reader-layout-cell)) p {
   margin: 0;
 }
 .reader-body blockquote {
@@ -250,18 +283,18 @@
   overflow-wrap: break-word;
   scrollbar-width: thin;
 }
-.reader-body table {
+.reader-body table:not(.reader-layout) {
   max-width: 100%;
   border-collapse: collapse;
   font-size: 14px;
 }
-.reader-body :is(td, th) {
+.reader-body :is(td, th):not(.reader-layout-cell) {
   border: 1px solid var(--ce-line);
   min-width: 5.5em;
   padding: 6px 12px;
   vertical-align: top;
 }
-.reader-body th {
+.reader-body th:not(.reader-layout-cell) {
   background: var(--ce-well);
   font-weight: 600;
 }
@@ -483,6 +516,46 @@ dialog.ce-modal.reader-file-dialog {
 .reader-ai-title svg {
   color: light-dark(#7560a1, #c9b5f3);
 }
+.reading > hr:has(+ .reader-summary) {
+  margin-bottom: 17px;
+}
+.reader-summary.ce-panel {
+  margin-bottom: 18px;
+  padding: 8px clamp(13px, 2.6cqi, 18px);
+  border-radius: 16px;
+  background: linear-gradient(125deg, light-dark(#f8f5fd, #36323f), light-dark(#ede9f5, #2b2933));
+  box-shadow:
+    var(--ce-rim),
+    0 1px 3px #47296121;
+}
+.reader-summary-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: light-dark(#715c95, #cdbbee);
+}
+.reader-summary-bar .reader-ai-title {
+  margin-right: auto;
+  font-size: 14px;
+  font-weight: 630;
+}
+.reader-summary-bar .ce-button {
+  --ce-height: 30px;
+  color: inherit;
+  font-size: 12px;
+  gap: 5px;
+}
+.reader-summary-bar [aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.reader-summary > p {
+  margin: 5px 0 8px;
+  line-height: 1.72;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 dialog.ce-modal.reader-ai-dialog {
   width: min(540px, 94vw);
 }
@@ -609,48 +682,59 @@ dialog.ce-modal.reader-ai-dialog {
   color: var(--dim);
   transform: rotate(30deg);
 }
-.mail-context {
-  position: fixed;
-  z-index: 100;
-  width: min(230px, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
-  padding: 6px;
-  overflow-y: auto;
+/* Both message menus use CeraUI's floating surface, rim and pressed rows. */
+.ce-popup.ce-panel.mail-menu {
+  min-width: min(216px, 100vw - 16px);
+  padding: 7px;
+  border-radius: calc(var(--ce-radius) + 2px);
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ce-line) transparent;
   user-select: none;
   -webkit-user-select: none;
   outline: none;
-  border-radius: 14px;
-  border: 1px solid var(--ce-line);
-  background: color-mix(in srgb, var(--ce-porcelain) 18%, light-dark(white, #212223));
-  box-shadow:
-    0 10px 34px -5px var(--ce-shadow),
-    0 2px 6px #0001;
 }
-.mail-context button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 33px;
+.mail-context[popover] {
+  inset: auto;
+  margin: 0;
+  --ce-slide: 0 2px;
+}
+.mail-menu.ce-popup button.menu-option {
+  padding: 8px 11px;
   gap: 10px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 480;
-  text-align: left;
+  border-radius: calc(var(--ce-radius) - 5px);
+  line-height: 1.4;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: start;
 }
-.mail-context button:is(:hover, :focus-visible) {
-  outline: none;
-  background: color-mix(in srgb, var(--ce-porcelain) 75%, light-dark(#dfded9, #505254));
+.mail-menu .menu-option span {
+  flex: 1;
+  min-width: 0;
 }
-.mail-context button svg {
-  color: var(--dim);
-}
-.mail-context small {
-  margin-left: auto;
+.mail-menu .menu-option svg {
   color: var(--ce-muted);
-  font-size: 11px;
 }
-.mail-context hr {
-  margin: 5px 9px;
+.mail-menu .menu-option[data-destructive],
+.mail-menu .menu-option[data-destructive] svg {
+  color: var(--ce-error);
+}
+.mail-menu .menu-option small {
+  margin-inline-start: 12px;
+  color: var(--ce-muted);
+  font-size: 12px;
+  font-weight: 450;
+}
+.mail-menu hr {
+  margin: 5px 10px;
+}
+/* Arrow navigation can move focus away from a stationary pointer. */
+.ce-popup.mail-menu[role="menu"] button:hover:not(:focus) {
+  background: transparent;
+  box-shadow: none;
+}
+@media (max-height: 600px) {
+  .mail-menu.ce-popup button.menu-option {
+    padding-block: 7px;
+  }
 }

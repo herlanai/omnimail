@@ -126,3 +126,61 @@ func TestMIMERichAlternativesAndCID(t *testing.T) {
 		t.Fatal("preview decoded full HTML")
 	}
 }
+
+func TestNewsletterLayoutAndPalette(t *testing.T) {
+	const source = `<html><head><style>
+	body { background: #eeeeee; font-family: 'Helvetica Neue', Arial, sans-serif }
+	/* Desktop newsletter. */
+	.issue, .card { max-width: 640px; background-color: #fff }
+	.masthead { background: #124590; color: white; padding:20px }
+	#lead { color: #f7f9ff; font-size: 28px; line-height: 36px }
+	.hidden {display:none!important}
+	@media (max-width: 480px) { .masthead {background: red} }
+	</style></head><body bgcolor="#ccc" text="#222">
+	<div class="hidden">hidden preview</div>
+	<table role="presentation" class="issue" width="100%" align="center" cellpadding="10" cellspacing="0">
+	<tr><td id="lead" class="masthead" style="color:#fcfcfc!important" width="60%" valign="top">News</td>
+	<td height="24" style="border-bottom:1px solid #aaa;padding-right:14px">
+	<table><tr><th>Amount</th><td>$12</td></tr></table></td></tr></table></body></html>`
+	got := SafeHTML(source)
+	for _, want := range []string{
+		`<div style="background-color:#ccc;color:#222;background-color:#eeeeee;font-family:helvetica neue,arial,sans-serif;">`,
+		`width:100%;margin-left:auto;margin-right:auto;border-spacing:0px;max-width:640px;background-color:#fff;`,
+		`padding:10px;width:60%;vertical-align:top;background-color:#124590;color:white;padding:20px;color:#f7f9ff;font-size:28px;line-height:36px;color:#fcfcfc;`,
+		`padding:10px;height:24px;border-bottom:1px solid #aaa;padding-right:14px;`,
+		`<th>Amount</th><td>$12</td>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "hidden preview") || strings.Contains(got, "background-color:red") || SafeHTML(got) != got {
+		t.Fatalf("wrong visible content or unstable markup: %q", got)
+	}
+}
+
+func TestNewsletterCSSIsLocalAndBounded(t *testing.T) {
+	const source = `<style>
+	@font-face {font-family:myfont;src:url(https://remote.invalid/font)}
+	.banner { background:url(https://remote.invalid/image);color:#124590;position:fixed;z-index:1000 }
+	.banner p {display:none}
+	.banner::before {content:"external"}
+	</style><style media="print">.banner{color:red}</style>
+	<div class="banner" style="font-family: myfont,Georgia;max-width:9999px;height:800vh;margin-top:-50px">
+	<p id="notice">Visible text</p>
+	<table cellpadding="url(https://remote.invalid)"><tr><td style="border-top:var(--foo)">A</td></tr></table>
+	</div>`
+	got := SafeHTML(source)
+	if !strings.Contains(got, `<div style="color:#124590;font-family:georgia;">`) || !strings.Contains(got, "Visible text") {
+		t.Fatalf("missing visible content: %s", got)
+	}
+	for _, forbidden := range []string{"url(", "var(", "myfont", "remote.invalid", "position", "external", "9999", "800vh", "-50px", "class=", "id=", "<style"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("unsafe %q in %q", forbidden, got)
+		}
+	}
+	oversized := "<style>" + strings.Repeat(".a{color:red}", 6000) + "</style><p class=a>Body</p>"
+	if SafeHTML(oversized) != "<p>Body</p>" {
+		t.Error("oversized CSS should fall back to unstyled content")
+	}
+}

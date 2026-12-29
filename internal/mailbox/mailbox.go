@@ -37,26 +37,27 @@ type Attachment struct {
 }
 
 type Message struct {
-	ID          string       `json:"id"`
-	Folder      string       `json:"folder"`
-	From        string       `json:"from"`
-	FromName    string       `json:"fromName"`
-	To          string       `json:"to"`
-	Cc          string       `json:"cc,omitempty"`
-	Bcc         string       `json:"bcc,omitempty"`
-	Subject     string       `json:"subject"`
-	Body        string       `json:"body"`
-	RichBody    string       `json:"richBody,omitempty"` // Sanitized read-only HTML.
-	Full        bool         `json:"-"`                  // Complete body available for local caching.
-	HTML        string       `json:"html,omitempty"`
-	Markdown    string       `json:"markdown,omitempty"`
-	Attachments []Attachment `json:"attachments,omitempty"`
-	Preview     string       `json:"preview"`
-	Date        time.Time    `json:"date"`
-	Unread      bool         `json:"unread"`
-	Starred     bool         `json:"starred"`
-	Pinned      bool         `json:"pinned,omitempty"` // Local list metadata, never sent to the server.
-	Warning     string       `json:"warning,omitempty"`
+	ID                  string       `json:"id"`
+	Folder              string       `json:"folder"`
+	From                string       `json:"from"`
+	FromName            string       `json:"fromName"`
+	To                  string       `json:"to"`
+	Cc                  string       `json:"cc,omitempty"`
+	Bcc                 string       `json:"bcc,omitempty"`
+	Subject             string       `json:"subject"`
+	Body                string       `json:"body"`
+	RichBody            string       `json:"richBody,omitempty"` // Sanitized read-only HTML.
+	Full                bool         `json:"-"`                  // Complete body available for local caching.
+	HTML                string       `json:"html,omitempty"`
+	Markdown            string       `json:"markdown,omitempty"`
+	Attachments         []Attachment `json:"attachments,omitempty"`
+	AttachmentsDeferred bool         `json:"attachmentsDeferred,omitempty"` // Display-only. Never written to the index.
+	Preview             string       `json:"preview"`
+	Date                time.Time    `json:"date"`
+	Unread              bool         `json:"unread"`
+	Starred             bool         `json:"starred"`
+	Pinned              bool         `json:"pinned,omitempty"` // Local list metadata, never sent to the server.
+	Warning             string       `json:"warning,omitempty"`
 }
 
 var (

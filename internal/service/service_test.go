@@ -28,6 +28,28 @@ func openDemo(t *testing.T, dir string) *Service {
 	return s
 }
 
+func TestMessageLayoutPreference(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	s := openDemo(t, dir)
+	prefs := s.State(ctx, struct{}{}).Prefs
+	if prefs.Reflow {
+		t.Fatal("expected the sender's original layout by default")
+	}
+	// Reflow is optional in older workspaces. Both selecting it and switching
+	// back must survive a restart without resetting unrelated preferences.
+	prefs.Language, prefs.Dark, prefs.ListWidth = "zh", true, 320
+	for _, reflow := range []bool{true, false} {
+		prefs.Reflow = reflow
+		if result := s.Preferences(ctx, prefs); result.Error != "" {
+			t.Fatal(result.Error)
+		}
+		s = openDemo(t, dir)
+		if got := s.State(ctx, struct{}{}).Prefs; got != prefs {
+			t.Fatalf("reopened preferences = %+v, want %+v", got, prefs)
+		}
+	}
+}
+
 func draftCount(t *testing.T, s *Service, email string) int {
 	t.Helper()
 	r := s.List(t.Context(), MailQuery{Email: email, Folder: "drafts"})

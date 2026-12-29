@@ -27,13 +27,23 @@ import {
   Trash2,
   X,
 } from "lucide-react"
-import { call, getError, type Chat, type Letter, type Session, type State, type SettingsTab } from "../api"
+import {
+  call,
+  getError,
+  type Account,
+  type Chat,
+  type Letter,
+  type Session,
+  type State,
+  type SettingsTab,
+} from "../api"
 import { chatTitle, Locale, useLanguage, useLocale } from "../locale"
 import { Settings } from "../Settings"
 import { ChatPane } from "../ChatPane"
 import type { ComposerSnapshot } from "../ComposePane"
 import { draftReply, type ReplyThread } from "../ReplyChat"
 import { MailPane, folders, type Folder, type PendingRead } from "../MailPane"
+import { useReaderSummaries } from "../ReaderAI"
 import { MailUpdates } from "../MailUpdates"
 import { SendStatus, useOutbox, type Delivery } from "../Outbox"
 import { Notice, Sender } from "../shared"
@@ -49,6 +59,29 @@ const glazes = [
   ["rose", "胭脂", "Rose"],
   ["lilac", "丁香", "Lilac"],
 ] as const
+
+function folderCount(account: Account, folder: Folder) {
+  if (folder === "drafts") return account.drafts
+  if (folder === "inbox") return account.unread
+  return account.unreadByFolder?.[folder] ?? 0
+}
+
+function afterReading(account: Account, folder: Folder): Account {
+  if (folder === "drafts") return account
+  const count = Math.max(0, folderCount(account, folder) - 1)
+  if (folder === "inbox") return { ...account, unread: count }
+  return { ...account, unreadByFolder: { ...account.unreadByFolder, [folder]: count } }
+}
+
+function applyPendingReads(snapshot: State, pending: Set<PendingRead>) {
+  if (!snapshot.accounts || !pending.size) return
+  snapshot.accounts = snapshot.accounts.map((account) => {
+    for (const { email, folder } of pending) {
+      if (email === account.email) account = afterReading(account, folder)
+    }
+    return account
+  })
+}
 
 function SidebarScroll({ children }: { children: ReactNode }) {
   const { t } = useLocale()
@@ -93,7 +126,7 @@ function App() {
   const [notice, setNotice] = useState("")
   const [cacheVersion, setCacheVersion] = useState(0)
   const [outgoingVersions, setOutgoingVersions] = useState<Record<string, number>>({})
-  const [alertInbox, setAlertInbox] = useState<{ email: string; key: number }>()
+  const [alertInbox, setAlertInbox] = useState<{ email: string; key: number; latestId?: string }>()
   const unreadRequest = useRef(0)
   const pendingReads = useRef(new Set<PendingRead>())
   const locale = useLanguage(state?.prefs.language, (language) => void preferences({ language }))
@@ -123,6 +156,7 @@ function App() {
   const browsing = section !== "chat" && section !== "compose"
   const selected = browsing && alertInbox ? alertInbox.email : state?.prefs.email
   const account = state?.accounts?.find((a) => a.email === selected) ?? state?.accounts?.[0]
+  const summaries = useReaderSummaries(account?.email)
   useEffect(() => {
     if (alertInbox && (!browsing || account?.email !== alertInbox.email)) setAlertInbox(undefined)
   }, [browsing, account?.email, alertInbox])
@@ -142,13 +176,11 @@ function App() {
     })
     void refreshCounts()
   }
-  function openedInboxMessage(email: string) {
+  function openedMessage(email: string, folder: Folder) {
     unreadRequest.current++
     setState((current) => {
       if (!current?.accounts) return current
-      const accounts = current.accounts.map((a) =>
-        a.email === email ? { ...a, unread: Math.max(0, a.unread - 1) } : a,
-      )
+      const accounts = current.accounts.map((a) => (a.email === email ? afterReading(a, folder) : a))
       return { ...current, accounts }
     })
   }
@@ -157,18 +189,17 @@ function App() {
     try {
       const next = await call("app.state", {})
       if (request !== unreadRequest.current) return
-      const counts = new Map(next.accounts?.map((a) => [a.email, a]))
       // A list sync or another message can finish while this IMAP flag is
       // still pending. Keep the badge consistent with the visible rows.
-      for (const task of pendingReads.current) {
-        const a = counts.get(task.email)
-        if (a && task.folder === "inbox") a.unread = Math.max(0, a.unread - 1)
-      }
+      applyPendingReads(next, pendingReads.current)
+      const counts = new Map(next.accounts?.map((a) => [a.email, a]))
       setState((current) => {
         if (!current?.accounts) return current
         const accounts = current.accounts.map((a) => {
           const updated = counts.get(a.email)
-          return updated ? { ...a, unread: updated.unread, drafts: updated.drafts } : a
+          if (!updated) return a
+          const { unread, unreadByFolder, drafts } = updated
+          return { ...a, unread, unreadByFolder, drafts }
         })
         return { ...current, accounts }
       })
@@ -181,6 +212,7 @@ function App() {
     unreadRequest.current++
     try {
       const next = await call("app.state", {})
+      applyPendingReads(next, pendingReads.current)
       const live = next.accounts?.filter((a) => !a.local)
       if (live?.length) next.accounts = live
       const available = (email: string) => next.accounts?.some((a) => a.email === email)
@@ -436,6 +468,8 @@ function App() {
   }
   function openFolder(key: Folder) {
     if (busy) return
+    // Returning to the inbox later shouldn't reopen a past notification.
+    if (key !== "inbox" && alertInbox?.latestId) setAlertInbox({ ...alertInbox, latestId: undefined })
     setDrawer(false)
     setSection(key)
     setError("")
@@ -519,7 +553,11 @@ function App() {
               <nav aria-label={t("邮箱文件夹", "Mail folders")}>
                 <div className="side-label">{t("邮箱", "Mail")}</div>
                 {folders.map(({ key, label, english, icon: Icon }) => {
-                  const count = key === "drafts" ? account.drafts : key === "inbox" ? account.unread : 0
+                  const count = folderCount(account, key)
+                  const countLabel =
+                    key === "drafts"
+                      ? t(`${count} 封草稿`, `${count} drafts`)
+                      : t(`${count} 封未读`, `${count} unread`)
                   return (
                     <button
                       className="nav-row"
@@ -530,7 +568,15 @@ function App() {
                     >
                       <Icon size={18} />
                       {t(label, english)}
-                      {count > 0 && <span className="count">{count}</span>}
+                      {count > 0 && (
+                        <span
+                          className="count"
+                          data-kind={key === "drafts" ? "drafts" : "unread"}
+                          title={countLabel}
+                        >
+                          {count}
+                        </span>
+                      )}
                     </button>
                   )
                 })}
@@ -757,10 +803,11 @@ function App() {
               <MailPane
                 key={section + account.email + (account.server?.protocol ?? "") + (alertInbox?.key ?? "")}
                 session={session}
+                summaries={summaries}
                 folder={section}
                 refreshCounts={refreshCounts}
                 pendingReads={pendingReads}
-                openedInboxMessage={openedInboxMessage}
+                openedMessage={openedMessage}
                 cacheVersion={
                   section === "sent" || section === "drafts"
                     ? (outgoingVersions[account.email] ?? 0)
@@ -768,6 +815,7 @@ function App() {
                 }
                 saveListWidth={(listWidth) => void preferences({ listWidth })}
                 cachedOnly={section === "inbox" && alertInbox?.email === account.email}
+                initialMessageId={alertInbox?.latestId}
                 reply={replyInChat}
                 compose={startLetter}
               />
@@ -778,8 +826,8 @@ function App() {
             busy={busy}
             changed={mailChanged}
             outgoing={outgoingChanged}
-            open={(email) => {
-              setAlertInbox({ email, key: Date.now() })
+            open={(email, latestId) => {
+              setAlertInbox({ email, latestId, key: Date.now() })
               openFolder("inbox")
             }}
           />
@@ -789,6 +837,7 @@ function App() {
               page={settings}
               notify={setNotice}
               notifications={(enabled) => void preferences({ muteNotifications: !enabled })}
+              setReflow={(reflow) => void preferences({ reflow })}
               close={() => setSettings(null)}
             />
           )}

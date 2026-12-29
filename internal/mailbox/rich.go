@@ -9,7 +9,6 @@ import (
 	_ "image/png"
 	"io"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -168,11 +167,12 @@ func cleanRichBody(source string, images relatedImages) string {
 	if err != nil {
 		return ""
 	}
+	rules := readStyleRules(doc)
 	var out strings.Builder
 	visible := false
 	remaining, pixels, count := inlineBytes, 12_000_000, 64
-	var visit func(*html.Node)
-	visit = func(n *html.Node) {
+	var visit func(*html.Node, string)
+	visit = func(n *html.Node, cellPadding string) {
 		if n.Namespace != "" || out.Len() > richLimit {
 			return
 		}
@@ -184,7 +184,8 @@ func cleanRichBody(source string, images relatedImages) string {
 		if n.Type != html.ElementNode && n.Type != html.DocumentNode {
 			return
 		}
-		if hiddenReaderNode(n) {
+		rule := rules.match(n)
+		if rule.hidden || hiddenReaderNode(n) {
 			return
 		}
 		tag := n.Data
@@ -220,11 +221,32 @@ func cleanRichBody(source string, images relatedImages) string {
 			if width > 0 && width <= 2000 {
 				out.WriteString(` width="` + strconv.Itoa(width) + `"`)
 			}
+			writeRichAttributes(&out, n, rule.css, "")
 			out.WriteByte('>')
 			visible = true
 			return
-		case "br", "hr":
-			out.WriteString("<" + tag + ">")
+		case "br":
+			out.WriteString("<br>")
+			return
+		case "hr":
+			out.WriteString("<hr")
+			writeRichAttributes(&out, n, rule.css, "")
+			out.WriteByte('>')
+			return
+		case "body":
+			// html.Parse also synthesizes a body for every fragment. Only
+			// wrap it when actual sender formatting needs to be inherited.
+			var attrs strings.Builder
+			writeRichAttributes(&attrs, n, rule.css, "")
+			if attrs.Len() > 0 {
+				out.WriteString("<div" + attrs.String() + ">")
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				visit(c, "")
+			}
+			if attrs.Len() > 0 {
+				out.WriteString("</div>")
+			}
 			return
 		case "p", "div", "span", "blockquote", "pre", "code", "b", "strong", "em", "i", "u", "s", "del", "small",
 			"sub", "sup", "mark", "abbr", "kbd", "strike", "center", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "li", "dl", "dt", "dd",
@@ -238,100 +260,27 @@ func cleanRichBody(source string, images relatedImages) string {
 		}
 		if tag != "" {
 			out.WriteString("<" + tag)
-			writeRichAttributes(&out, n)
+			if n.Data == "table" {
+				cellPadding = ""
+				for _, a := range n.Attr {
+					if a.Namespace == "" && a.Key == "cellpadding" {
+						cellPadding = readerPixels(a.Val)
+					}
+				}
+			}
+			writeRichAttributes(&out, n, rule.css, cellPadding)
 			out.WriteByte('>')
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			visit(c)
+			visit(c, cellPadding)
 		}
 		if tag != "" {
 			out.WriteString("</" + tag + ">")
 		}
 	}
-	visit(doc)
+	visit(doc, "")
 	if !visible || out.Len() > richLimit {
 		return ""
 	}
 	return strings.TrimSpace(out.String())
 }
-
-func writeRichAttributes(out *strings.Builder, n *html.Node) {
-	var style strings.Builder
-	addStyle := func(key, value string) {
-		key = strings.ToLower(strings.TrimSpace(key))
-		value = strings.ToLower(strings.TrimSpace(value))
-		if key == "background" {
-			key = "background-color"
-		}
-		if allowed := readerStyles[key]; allowed != nil && allowed.MatchString(value) {
-			style.WriteString(key + ":" + value + ";")
-		}
-	}
-	for _, attr := range n.Attr {
-		if attr.Namespace != "" || len(attr.Val) > 2048 {
-			continue
-		}
-		switch attr.Key {
-		case "role":
-			if n.Data == "table" {
-				switch strings.ToLower(strings.TrimSpace(attr.Val)) {
-				case "presentation", "none":
-					out.WriteString(` role="presentation"`)
-				case "table":
-					out.WriteString(` role="table"`)
-				}
-			}
-		case "style":
-			for pair := range strings.SplitSeq(attr.Val, ";") {
-				if key, value, ok := strings.Cut(pair, ":"); ok {
-					addStyle(key, value)
-				}
-			}
-		case "align":
-			addStyle("text-align", attr.Val)
-		case "valign":
-			addStyle("vertical-align", attr.Val)
-		case "bgcolor":
-			addStyle("background-color", attr.Val)
-		case "color":
-			addStyle("color", attr.Val)
-		case "dir":
-			if attr.Val == "rtl" || attr.Val == "ltr" || attr.Val == "auto" {
-				out.WriteString(` dir="` + attr.Val + `"`)
-			}
-		case "colspan", "rowspan":
-			span, err := strconv.Atoi(attr.Val)
-			if err == nil && span > 0 && span <= 64 && (n.Data == "th" || n.Data == "td") {
-				out.WriteString(" " + attr.Key + `="` + strconv.Itoa(span) + `"`)
-			}
-		}
-	}
-	if style.Len() != 0 {
-		out.WriteString(` style="` + html.EscapeString(style.String()) + `"`)
-	}
-}
-
-// Full-value patterns exclude url(), CSS escapes, comments, custom properties,
-// hidden/positioned content and external font loading.
-var (
-	readerColor  = regexp.MustCompile(`^(?:#[a-f0-9]{3,4}|#[a-f0-9]{6}|#[a-f0-9]{8}|rgba?\([0-9., %]{5,32}\)|black|white|gray|red|green|blue|navy|teal|orange|purple|transparent)$`)
-	readerSpace  = regexp.MustCompile(`^(?:0|[1-9][0-9]?px)(?: (?:0|[1-9][0-9]?px)){0,3}$`)
-	readerStyles = map[string]*regexp.Regexp{
-		"color":            readerColor,
-		"background-color": readerColor,
-		"font-size":        regexp.MustCompile(`^(?:(?:[1-3][0-9]|4[0-8])px|(?:[89]|1[0-9]|2[0-9])pt)$`),
-		"font-style":       regexp.MustCompile(`^(?:normal|italic|oblique)$`),
-		"font-weight":      regexp.MustCompile(`^(?:[1-9]00|normal|bold|bolder|lighter)$`),
-		"font-family":      regexp.MustCompile(`^(?:sans-serif|serif|monospace)$`),
-		"line-height":      regexp.MustCompile(`^(?:[12](?:\.[0-9]{1,2})?|[1-4][0-9]px)$`),
-		"text-decoration":  regexp.MustCompile(`^(?:none|underline|line-through)$`),
-		"text-align":       regexp.MustCompile(`^(?:left|center|right|justify|start|end)$`),
-		"vertical-align":   regexp.MustCompile(`^(?:top|middle|bottom|baseline|sub|super)$`),
-		"white-space":      regexp.MustCompile(`^(?:normal|pre|pre-wrap|pre-line)$`),
-		"padding":          readerSpace,
-		"margin":           readerSpace,
-		"border-radius":    readerSpace,
-		"border-collapse":  regexp.MustCompile(`^(?:collapse|separate)$`),
-		"border":           regexp.MustCompile(`^(?:0|[1-4]px (?:solid|dashed|dotted) #(?:[a-f0-9]{3}|[a-f0-9]{6}))$`),
-	}
-)

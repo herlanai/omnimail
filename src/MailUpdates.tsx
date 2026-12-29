@@ -14,7 +14,7 @@ type Props = {
   busy: boolean
   changed: Changed
   outgoing: Changed
-  open: (email: string) => void
+  open: (email: string, latestId?: string) => void
 }
 
 function useMailEvents<K extends "mail.updated" | "mail.outgoing">(
@@ -83,7 +83,7 @@ export function MailUpdates({ accounts, busy, changed, outgoing, open }: Props) 
       setArrivals((list) => {
         const previous = list.find((item) => item.email === event.email)
         const newCount = event.newCount + (previous?.newCount ?? 0)
-        return [{ email: event.email, newCount }, ...list.filter((item) => item !== previous)].slice(0, 3)
+        return [{ ...event, newCount }, ...list.filter((item) => item !== previous)].slice(0, 3)
       })
     }
     return true
@@ -120,7 +120,7 @@ function NewMail({
   dismiss,
 }: Pick<Props, "busy" | "open"> & { item: Arrival; dismiss: () => void }) {
   const { t } = useLocale()
-  const { email, newCount } = item
+  const { email, newCount, latestId } = item
   const close = useEffectEvent(dismiss)
   useEffect(() => {
     const timer = window.setTimeout(() => close(), 10000)
@@ -131,9 +131,9 @@ function NewMail({
       <button
         className="mail-alert-open"
         disabled={busy}
-        title={t("查看收件箱", "Open inbox")}
+        title={latestId ? t("查看最新邮件", "Open latest message") : t("查看收件箱", "Open inbox")}
         onClick={() => {
-          open(email)
+          open(email, latestId)
           dismiss()
         }}
       >

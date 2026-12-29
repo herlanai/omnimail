@@ -12,13 +12,15 @@ import (
 	"github.com/herlanai/omnimail/internal/mailbox"
 )
 
-// Only the account and count are broadcast to the webview. The native
-// notification is made locally, never from a frontend-supplied payload.
+// Only the account, count and opaque message ID reach the webview. The
+// system alert and its click target are constructed by the local watcher.
 type MailUpdate struct {
-	Email    string          `json:"email"`
-	NewCount int             `json:"newCount"`
-	Latest   mailbox.Message `json:"-"`
-	Prefs    Prefs           `json:"-"`
+	Email          string          `json:"email"`
+	NewCount       int             `json:"newCount"`
+	LatestID       string          `json:"latestId,omitempty"`
+	Latest         mailbox.Message `json:"-"`
+	Prefs          Prefs           `json:"-"`
+	NotificationID string          `json:"-"`
 }
 
 type checkpoint struct {
@@ -86,6 +88,7 @@ func (r *inboxSync) advance(raw string) (string, error) {
 		}
 		if r.update.NewCount == 0 {
 			r.update.Latest = m
+			r.update.LatestID = m.ID
 		}
 		r.update.NewCount++
 	}
@@ -130,6 +133,9 @@ func (s *Service) syncFolder(ctx context.Context, d store, email, folder string,
 		current := s.read()
 		if sameAccount(d, current, email) {
 			r.update.Prefs = current.Prefs
+			if r.update.LatestID != "" {
+				r.update.NotificationID = current.notificationID(email, r.update.LatestID)
+			}
 			s.OnMail(r.update)
 		}
 	}

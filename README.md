@@ -87,11 +87,15 @@ You can also pass flags directly. Use `--body-file -` for plain text on stdin or
 
 Right-click a message or focus its row and press Shift + F10 to reply, reply all, forward, flag, move, or open it in a separate window. Opening the menu preserves unread status. Pins stay on this device. Flags use the same setting as stars. **Export message** creates an `.eml` copy from the available body and attachments. It omits the original transport headers.
 
-Open **AI assistant** in the reading toolbar to draft a reply, summarize the message or extract action items. You can give the assistant instructions such as “Ask if we can meet at 2 pm instead.” Preview the reply and choose **Open in editor** to edit it above the quoted original. OmniMail fills in the recipient and subject locally. You can also copy the summary or action items without creating a draft.
+Open **AI assistant** in the reading toolbar to draft a reply, summarize the message or extract action items. You can give the assistant instructions such as “Ask if we can meet at 2 pm instead.” Preview the reply and choose **Open in editor** to edit it above the quoted original. OmniMail fills in the recipient and subject locally.
 
-Choose **Translate message** for an English or Simplified Chinese translation alongside the original. The reading toolbar also lets you reply, forward, mark a message as read or unread, or open a read-only plain-text copy in a separate window. Use the star next to the subject to flag a message, or choose **Edit draft** to resume writing.
+Choose **Summary → Summarize** to display a collapsible summary between the sender details and the message body. The reader brings it into view automatically. You can copy it or return to **Summary** to regenerate it. The window remembers the 50 most recent summaries until you close it. They stay separate from the original message, replies and forwards.
 
-Opening a message clears its unread dot. List previews leave unread flags alone. OmniMail syncs the change with IMAP in the background. If the update fails, the dot returns and you can retry with **Mark as read**.
+Choose **Translate message** for an English or Simplified Chinese translation alongside the original. The reading toolbar also lets you reply, forward, mark a message as read or unread, or open a read-only copy in a separate window using the current layout or plain text. Use the star next to the subject to flag a message, or choose **Edit draft** to resume writing.
+
+Sidebar badges count unread messages in each folder across all cached pages of the selected account. Inbox excludes Subscriptions and Promotions. Drafts shows the total number of saved drafts. Zero counts stay hidden.
+
+Opening a message clears its unread dot and updates the folder count. List previews leave unread flags alone. OmniMail syncs the change with IMAP in the background. If the update fails, both the dot and count return and you can retry with **Mark as read**.
 
 - **More actions → Use this message…** lets you draft a reply in chat, reuse the message as a template, or copy its body.
 - **More actions** also lets you move a message to Spam or Trash and restore it to the Inbox. IMAP syncs these moves, read status, and stars. POP3 keeps them on this Mac.
@@ -99,11 +103,17 @@ Opening a message clears its unread dot. List previews leave unread flags alone.
 
 In [split view](docs/en/mail-split.png), select a message on the left to read it on the right. Drag the divider or focus it and use the arrow keys to resize the list. Double-click to reset its width. The toolbar stays in place as the message scrolls. Narrow windows show one pane at a time.
 
-Use the arrows to read the previous or next message in the current results. Expand the sender details, switch between sanitized formatting and plain text, or preview supported image and text attachments. Remote images do not load automatically.
+Use the arrows to read the previous or next message in the current results. Expand the sender details, switch to plain text, or preview supported image and text attachments.
 
-**New mail.** While OmniMail runs, it monitors each connected Inbox independently. IMAP uses IDLE where available and otherwise checks about every 30 seconds. POP3 checks every five minutes. The first sync establishes a baseline without alerting you about old messages. Later unread arrivals in the primary Inbox update the list and unread count. Select an in-app alert to open the corresponding Inbox. macOS may ask for permission the first time a desktop notification is due. Alerts can show the account address, sender and subject. Turn off **Settings → Mail accounts → Desktop notifications for new mail** to keep syncing without system alerts.
+Under **Settings → Mail accounts → Message layout**, **Original** preserves the sender’s colors, columns and spacing where supported. This is the default. Choose **Reflow** to remove background colors, use the app’s typography and fit the text to the reading pane. Both modes keep data tables and embedded images. The choice applies across accounts without changing stored messages. Remote images and scripts stay blocked.
 
-**Offline mail.** Open a folder to see cached messages while it refreshes. IMAP checks the latest 100 messages for Inbox and its categories and 50 for other folders. It updates flags and downloads previews for new IDs. Small messages can be cached in full with their preview. Opening a larger message downloads up to 16 MiB of raw mail. Previously downloaded bodies and attachments remain available offline within this window. A failed sync keeps the previous cache. Lists page through 50 items at a time and search covers loaded items.
+If an older IMAP message is missing styles, switch to **Original** and choose **More actions → Reload original formatting**. OmniMail refreshes just that message’s formatting and keeps the cached copy if the request fails.
+
+**New mail.** While OmniMail runs, it monitors each connected Inbox independently. IMAP uses IDLE where available and otherwise checks about every 30 seconds. POP3 checks every five minutes. The first sync establishes a baseline without alerting you about old messages. Later unread arrivals in the primary Inbox update the list and unread count.
+
+Click a macOS notification to open the message in a separate reader, or click the in-app alert to read it in the main window. A grouped alert opens the newest message in that group. Your draft and its sending account stay intact. macOS may ask for permission the first time a notification is due. Notifications can show the account address, sender and subject. Turn off **Settings → Mail accounts → Desktop notifications for new mail** to keep syncing without system alerts.
+
+**Offline mail.** Open a folder to see cached messages while it refreshes. IMAP checks the latest 100 messages for Inbox and its categories and 50 for other folders. It updates flags and downloads previews for new IDs. Small messages can be cached in full with their preview. After syncing, OmniMail reuses the read-only connection to fetch missing bodies among the newest eight messages, up to 256 KiB each and 1 MiB per batch. This leaves unread flags unchanged. Opening another uncached message downloads up to 16 MiB of raw mail. The reader shows the subject and preview immediately. Cached attachments totaling over 128 KiB load after the body. Previously downloaded bodies and attachments remain available offline within this window. A failed sync keeps the previous cache. Lists page through 50 items at a time and search covers loaded items.
 
 ## Connect your mailbox
 
@@ -151,12 +161,7 @@ The browser preview uses a separate `Preview` directory and keychain service. It
 
 The interface uses OpenVibeKit CeraUI components including CeraProvider, Surface, Button, Dialog, Popover, ScrollArea, and form controls. The repository includes the [MIT-licensed CeraUI 0.1.0 package](packages/openvibekit-ceraui-0.1.0.tgz). Feo inspired the account, message list, reading, and draft workflows. OmniMail keeps its configuration separate from Feo.
 
-Use an Apple Silicon Mac with Go 1.26.6 or later, Node.js 24, and pnpm 10.33. The Go module and frontend SDK both use a sibling checkout of OmniGo at `../omnigo`. If you don't have that checkout, run these commands from the OmniMail directory to get the tested revision.
-
-```sh
-git clone https://github.com/herlanai/omnigo.git ../omnigo
-git -C ../omnigo checkout 76bee35598f2
-```
+Use a Mac with Go 1.26.6 or later, Node.js 24, and pnpm 10.33. The desktop host and the OmniWeb TypeScript client both use OmniGo v0.1.20 from `go.mod`. The install, dev, build and check scripts copy the client from that module to `build/omniweb-client.ts`.
 
 Install the dependencies, build the frontend, and start the desktop app.
 
@@ -177,9 +182,15 @@ pnpm start
 
 ## Package and install
 
-On an Apple Silicon Mac, install Google Chrome and Python 3 with `venv` and `pip`, then run `pnpm package`. The first run installs the disk image tools in `build/package-env`. The script produces `build/OmniMail.app` and `build/OmniMail-darwin-arm64.dmg` and verifies the app signature and disk image.
+On macOS, install Google Chrome and Python 3 with `venv` and `pip`, then run `pnpm package`. The first run installs the disk image tools in `build/package-env`. One build produces a universal `build/OmniMail.app` and three installers. Choose the universal installer if you are unsure which Mac you have.
 
-To build only the app, run `pnpm icon`, `pnpm build`, then `bash scripts/package.sh --app`.
+| Mac | Installer |
+| --- | --- |
+| Intel and Apple Silicon | `build/OmniMail-darwin-universal.dmg` |
+| Intel (x86_64) | `build/OmniMail-darwin-amd64.dmg` |
+| Apple Silicon (arm64) | `build/OmniMail-darwin-arm64.dmg` |
+
+The script checks each disk image and verifies the architecture and app signature inside it. To build only the universal app, run `pnpm icon`, `pnpm build`, then `bash scripts/package.sh --app`.
 
 Open the DMG, drag OmniMail into Applications, eject the disk image, and launch OmniMail from Applications. The app uses an ad hoc signature. It has no Developer ID signature or Apple notarization.
 

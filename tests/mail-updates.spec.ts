@@ -58,12 +58,19 @@ async function mailbox(page: Page, language = "zh", local = false) {
     if (method === "mail.list") {
       if (!params.cached) syncs.push(params.email)
       return respond({
-        messages: messages.filter((m) => owner(m) === params.email && m.folder === params.folder),
+        messages: messages
+          .filter((m) => owner(m) === params.email && m.folder === params.folder)
+          .map((m) => ({ ...m, body: undefined })),
         error: "",
       })
     }
     if (method === "mail.read")
-      return respond({ messages: messages.filter((m) => m.id === params.id), error: "" })
+      return respond({
+        messages: messages.filter(
+          (m) => owner(m) === params.email && m.folder === params.folder && m.id === params.id,
+        ),
+        error: "",
+      })
     if (method === "mail.action" && params.action === "read") {
       const item = messages.find((m) => m.to === params.email && m.id === params.id)!
       item.unread = false
@@ -156,7 +163,7 @@ test("a mail update refreshes the cached inbox and preserves search and reading 
   expect(syncs).toEqual([personal])
 })
 
-test("new mail alerts open the right cached inbox without changing a draft or its sender", async ({
+test("legacy alerts without a message ID open the cached inbox without guessing or changing drafts", async ({
   page,
 }, info) => {
   const { deliver, messages, state, syncs } = await mailbox(page, "en")
@@ -173,12 +180,111 @@ test("new mail alerts open the right cached inbox without changing a draft or it
   await page.screenshot({ path: info.outputPath("new-mail.png"), animations: "disabled" })
   await alert.getByRole("button", { name: /1 new email/ }).click()
   await expect(page.locator(".mail-row")).toContainText("Studio review")
+  await expect(page.locator(".reading")).toHaveCount(0)
+  expect(messages[0].unread).toBe(true)
   await expect(alert).toHaveCount(0)
   expect(syncs).toEqual([])
   await compose.click()
   await expect(subject).toHaveValue("Unfinished draft")
   await expect(page.getByRole("button", { name: "From " + personal })).toBeVisible()
   expect(state.prefs.email).toBe(personal)
+})
+
+test("a merged alert opens only its latest message in the right account and preserves the draft", async ({
+  page,
+}, info) => {
+  const { deliver, messages, state, syncs } = await mailbox(page)
+  const compose = page.getByRole("radio", { name: "新邮件" })
+  await compose.click()
+  const subject = page.locator("#subject")
+  await subject.fill("正在编辑的邮件")
+  const first = message("上周评审纪要", studio)
+  // Different accounts can have the same ID. List order can differ from arrival order.
+  const latest = {
+    ...message("明天的评审安排", studio),
+    id: messages[0].id,
+    preview: "明天下午两点在会议室看新版设计稿。",
+    body: "明天下午两点在会议室看新版设计稿，请带上移动端原型。",
+  }
+  messages.push(first, latest)
+  let pending: Route | undefined
+  await page.route("**/omniweb/v1/call", (route) => {
+    if (route.request().postDataJSON().method !== "mail.read") return route.fallback()
+    pending = route
+  })
+  await deliver(
+    { email: studio, newCount: 1, latestId: first.id },
+    { email: studio, newCount: 1, latestId: latest.id },
+    { email: studio, newCount: 0 },
+  )
+  const alert = page.locator(".mail-alert")
+  await expect(alert).toContainText("收到 2 封新邮件")
+  await expect(alert).toContainText(studio)
+  await expect(subject).toBeFocused()
+  expect(pending).toBeUndefined()
+  await page.screenshot({ path: info.outputPath("new-mail-merged.png"), animations: "disabled" })
+  await alert.locator(".mail-alert-open").click()
+  await expect.poll(() => !!pending).toBe(true)
+  const { id, params } = pending!.request().postDataJSON()
+  expect(params).toMatchObject({ email: studio, folder: "inbox", id: latest.id })
+  expect(messages.every((m) => m.unread)).toBe(true)
+  await pending!.fulfill({ json: { v: 1, id, result: { messages: [latest], error: "" } } })
+  await expect(page.getByRole("article", { name: "邮件正文" })).toContainText(latest.body)
+  await expect(page.locator('.mail-row[aria-current="true"]')).toContainText(latest.subject)
+  await expect.poll(() => messages.filter((m) => !m.unread)).toEqual([latest])
+  await expect(alert).toHaveCount(0)
+  expect(syncs).toEqual([])
+  await page.screenshot({ path: info.outputPath("new-mail-detail.png"), animations: "disabled" })
+  await compose.click()
+  await expect(subject).toHaveValue("正在编辑的邮件")
+  await expect(page.getByRole("button", { name: "发件邮箱 " + personal })).toBeVisible()
+  expect(state.prefs.email).toBe(personal)
+})
+
+test("clicking an alert in a narrow window finds a later cached page only once", async ({ page }) => {
+  await page.setViewportSize({ width: 660, height: 760 })
+  const { deliver, messages } = await mailbox(page)
+  const arrival = message("稍早寄出的邀请")
+  messages.push(arrival)
+  const offsets: number[] = []
+  await page.route("**/omniweb/v1/call", (route) => {
+    const { method, id, params } = route.request().postDataJSON()
+    if (method !== "mail.list" || params.folder !== "inbox") return route.fallback()
+    const offset = params.offset ?? 0
+    offsets.push(offset)
+    return route.fulfill({
+      json: {
+        v: 1,
+        id,
+        result: { messages: messages.slice(offset, offset + 2), more: offset === 0, error: "" },
+      },
+    })
+  })
+  await deliver({ email: personal, newCount: 1, latestId: arrival.id })
+  await page.locator(".mail-alert-open").click()
+  await expect(page.locator(".reading h2")).toHaveText(arrival.subject)
+  await expect.poll(() => arrival.unread).toBe(false)
+  expect(offsets.slice(0, 2)).toEqual([0, 2])
+  await page.getByRole("button", { name: "返回列表" }).click()
+  await expect(page.locator(".mail-row")).toHaveCount(3)
+  await expect(page.locator(".reading")).toHaveCount(0)
+  expect(messages.slice(0, 2).every((m) => m.unread)).toBe(true)
+})
+
+test("a stale alert does not open or mark a different message as read", async ({ page }) => {
+  const { deliver, messages, syncs } = await mailbox(page)
+  const removed = message("已移走的邮件")
+  messages.unshift(removed)
+  await deliver({ email: personal, newCount: 1, latestId: removed.id })
+  const open = page.locator(".mail-alert-open")
+  await expect(open).toBeVisible()
+  messages.shift()
+  await open.click()
+  await expect(page.locator(".mail-row")).toHaveCount(messages.length)
+  await expect(page.locator(".reading")).toHaveCount(0)
+  await expect(page.locator('.mail-row[aria-current="true"]')).toHaveCount(0)
+  expect(messages.every((m) => m.unread)).toBe(true)
+  expect(syncs).toEqual([])
 })
 
 test("desktop mail notifications default on and can be turned off independently of sync", async ({

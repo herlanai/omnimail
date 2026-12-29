@@ -1,7 +1,7 @@
 # Loaded by dmgbuild. Coordinates correspond to the two wells in installer.html.
 import os
 
-app = os.path.abspath("build/OmniMail.app")
+app = os.path.abspath(defines["app"])
 files = [app]
 symlinks = {"Applications": "/Applications"}
 icon = os.path.join(app, "Contents/Resources/AppIcon.icns")

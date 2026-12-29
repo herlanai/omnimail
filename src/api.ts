@@ -79,7 +79,10 @@ export async function readMessage(input: Services["mail.read"]["input"]): Promis
   while (true) {
     const { data, done } = await call("mail.download", { key: result.download, offset })
     if (!data) throw new Error("邮件传输已中断，请重新打开邮件或重试")
-    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+    // Avoid building an intermediate JS array and invoking a callback per byte.
+    const binary = atob(data)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
     offset += bytes.byteLength
     json += decoder.decode(bytes, { stream: !done })
     if (done) return JSON.parse(json) as Message

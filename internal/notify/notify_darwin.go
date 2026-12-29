@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -38,9 +39,41 @@ var loadFramework = sync.OnceValue(func() error {
 	return err
 })
 
-const onPresent = "userNotificationCenter:willPresentNotification:withCompletionHandler:"
+const (
+	onPresent  = "userNotificationCenter:willPresentNotification:withCompletionHandler:"
+	onResponse = "userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:"
+)
+
+var openRequest atomic.Value // func(string)
+
+// Listen installs the delegate before AppKit finishes launching, so a click
+// can open a previously delivered notification. This never asks permission.
+// open receives only the request identifier and must return promptly.
+func Listen(open func(id string)) error {
+	openRequest.Store(open)
+	_, err := notificationCenter()
+	return err
+}
+
+// The framework exports NSString *const values. Resolve the actual action
+// identifier rather than relying on its private string representation.
+func actionIdentifier(symbol string) (objc.ID, error) {
+	address, err := purego.Dlsym(purego.RTLD_DEFAULT, symbol)
+	if err != nil {
+		return 0, err
+	}
+	var action objc.ID
+	var copyPointer func(*objc.ID, uintptr, uintptr) uintptr
+	purego.RegisterLibFunc(&copyPointer, purego.RTLD_DEFAULT, "memcpy")
+	copyPointer(&action, address, unsafe.Sizeof(action))
+	return action, nil
+}
 
 var delegateClass = sync.OnceValues(func() (objc.Class, error) {
+	defaultAction, err := actionIdentifier("UNNotificationDefaultActionIdentifier")
+	if err != nil {
+		return 0, err
+	}
 	// A dynamically loaded framework need not publish the protocol object.
 	// Its optional delegate methods are still discoverable by selector.
 	var protocols []*objc.Protocol
@@ -49,6 +82,19 @@ var delegateClass = sync.OnceValues(func() (objc.Class, error) {
 	}
 	return objc.RegisterClass("OmniMailNotificationDelegate", objc.GetClass("NSObject"), protocols, nil, []objc.MethodDef{
 		{Cmd: sel(onPresent), Fn: present},
+		{Cmd: sel(onResponse), Fn: func(_ objc.ID, _ objc.SEL, _, response objc.ID, handler unsafe.Pointer) {
+			var complete func(unsafe.Pointer)
+			purego.RegisterFunc(&complete, blockInvoke(handler))
+			defer complete(handler)
+			open, _ := openRequest.Load().(func(string))
+			if open == nil || !objc.Send[bool](response.Send(sel("actionIdentifier")), sel("isEqualToString:"), defaultAction) {
+				return
+			}
+			identifier := response.Send(sel("notification")).Send(sel("request")).Send(sel("identifier"))
+			if identifier != 0 && identifier.Send(sel("length")) != 0 {
+				open(objc.Send[string](identifier, sel("UTF8String")))
+			}
+		}},
 	})
 })
 
@@ -68,12 +114,12 @@ var currentCenter = sync.OnceValues(func() (objc.ID, error) {
 		return 0, err
 	}
 	// The center keeps a weak reference. Keep the delegate's +new retain for
-	// the process lifetime and let macOS handle the default open-app action.
+	// the process lifetime.
 	center.Send(sel("setDelegate:"), objc.ID(class).Send(sel("new")))
 	return center.Send(sel("retain")), nil
 })
 
-func present(_ objc.ID, _ objc.SEL, _, _ objc.ID, handler unsafe.Pointer) {
+func blockInvoke(handler unsafe.Pointer) uintptr {
 	// System-supplied block, invoked synchronously using Apple's block ABI.
 	// objc.Block.Invoke supports only blocks constructed in Go.
 	header := (*struct {
@@ -81,18 +127,27 @@ func present(_ objc.ID, _ objc.SEL, _, _ objc.ID, handler unsafe.Pointer) {
 		flags, reserved uint32
 		invoke          uintptr
 	})(handler)
+	return header.invoke
+}
+
+func present(_ objc.ID, _ objc.SEL, _, _ objc.ID, handler unsafe.Pointer) {
 	var complete func(unsafe.Pointer, uintptr)
-	purego.RegisterFunc(&complete, header.invoke)
+	purego.RegisterFunc(&complete, blockInvoke(handler))
 	complete(handler, presentSoundListBanner)
 }
 
-func show(ctx context.Context, id, title, subtitle, body string) error {
+func notificationCenter() (objc.ID, error) {
 	if err := loadFramework(); err != nil {
-		return ErrUnsupported
+		return 0, ErrUnsupported
 	}
 	var center objc.ID
 	var err error
 	withPool(func() { center, err = currentCenter() })
+	return center, err
+}
+
+func show(ctx context.Context, id, title, subtitle, body string) error {
+	center, err := notificationCenter()
 	if err != nil {
 		return err
 	}

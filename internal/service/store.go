@@ -20,13 +20,23 @@ import (
 )
 
 type Account struct {
-	Name   string           `json:"name"`
-	Email  string           `json:"email"`
-	Local  bool             `json:"local"`
-	Google bool             `json:"google,omitempty"` // Legacy account awaiting an app password.
-	Server *mailbox.Account `json:"server,omitempty"`
-	Unread int              `json:"unread"`
-	Drafts int              `json:"drafts"`
+	Name           string           `json:"name"`
+	Email          string           `json:"email"`
+	Local          bool             `json:"local"`
+	Google         bool             `json:"google,omitempty"` // Legacy account awaiting an app password.
+	Server         *mailbox.Account `json:"server,omitempty"`
+	Unread         int              `json:"unread"`
+	Drafts         int              `json:"drafts"`
+	UnreadByFolder FolderUnread     `json:"unreadByFolder,omitzero"`
+}
+
+type FolderUnread struct {
+	Subscriptions int `json:"subscriptions,omitempty"`
+	Promotions    int `json:"promotions,omitempty"`
+	Starred       int `json:"starred,omitempty"`
+	Junk          int `json:"junk,omitempty"`
+	Trash         int `json:"trash,omitempty"`
+	Sent          int `json:"sent,omitempty"`
 }
 
 type Prefs struct {
@@ -34,6 +44,7 @@ type Prefs struct {
 	Email             string `json:"email"`
 	Glaze             string `json:"glaze"`
 	Dark              bool   `json:"dark"`
+	Reflow            bool   `json:"reflow,omitempty"`
 	MuteNotifications bool   `json:"muteNotifications,omitempty"`
 	ListWidth         int    `json:"listWidth,omitempty"`
 }
@@ -103,6 +114,7 @@ type Service struct {
 	// completion request is in flight.
 	write           sync.Mutex
 	inflight        sync.Map
+	warming         bodyWarmups
 	readFlags       sync.Map // (account generation, message) -> tail of pending IMAP Seen changes
 	sending         sync.Map // sendKey -> *atomic.Bool, set if this draft is edited in flight.
 	accountsChanged chan struct{}
@@ -206,6 +218,43 @@ func (d store) visibleAccounts() []Account {
 	return all
 }
 
+// Count the entire cached index, independent of the current list page.
+// Only the snapshot gets these counts, never the stored account.
+func (d store) countMessages(a *Account) {
+	var unread, drafts int
+	var folders FolderUnread
+	for _, m := range d.Messages[a.Email] {
+		if m.Folder == "drafts" {
+			drafts++
+		}
+		if !m.Unread {
+			continue
+		}
+		// A local star can overlap any eligible view. IMAP uses its own UIDs.
+		if m.Starred && d.inView(a.Email, "starred", m) {
+			folders.Starred++
+		}
+		switch m.Folder {
+		case "inbox":
+			switch d.inboxCategory(a.Email, m) {
+			case "inbox":
+				unread++
+			case "subscriptions":
+				folders.Subscriptions++
+			case "promotions":
+				folders.Promotions++
+			}
+		case "sent":
+			folders.Sent++
+		case "junk":
+			folders.Junk++
+		case "trash":
+			folders.Trash++
+		}
+	}
+	a.Unread, a.Drafts, a.UnreadByFolder = unread, drafts, folders
+}
+
 func (s *Service) State(_ context.Context, _ struct{}) Snapshot {
 	d := s.read()
 	out := Snapshot{Accounts: d.visibleAccounts(), Prefs: d.Prefs, Model: d.Model, Desktop: s.desktop}
@@ -217,14 +266,7 @@ func (s *Service) State(_ context.Context, _ struct{}) Snapshot {
 			server := d.Servers[a.Email]
 			out.Accounts[i].Server = &server
 		}
-		for _, m := range d.Messages[a.Email] {
-			if m.Folder == "inbox" && m.Unread && d.inboxCategory(a.Email, m) == "inbox" {
-				out.Accounts[i].Unread++
-			}
-			if m.Folder == "drafts" {
-				out.Accounts[i].Drafts++
-			}
-		}
+		d.countMessages(&out.Accounts[i])
 	}
 	selected, _ := d.account(out.Prefs.Email)
 	for i, p := range d.contacts(selected) {

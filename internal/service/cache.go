@@ -193,6 +193,10 @@ func summary(m mailbox.Message) mailbox.Message {
 // Bodies are read only on demand and never share the workspace's JSON clone
 // path. The short lock prevents disconnect/reconnect from racing a disk read.
 func (s *Service) cachedMessage(d store, email, key string) (mailbox.Message, error) {
+	return s.cachedContent(d, email, key, false)
+}
+
+func (s *Service) cachedContent(d store, email, key string, bodyFirst bool) (mailbox.Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !sameAccount(d, s.data, email) {
@@ -203,7 +207,11 @@ func (s *Service) cachedMessage(d store, email, key string) (mailbox.Message, er
 		return mailbox.Message{}, errors.New(cacheError)
 	}
 	defer db.Close()
-	m, err := db.Get(key)
+	get := db.Get
+	if bodyFirst {
+		get = db.GetBody
+	}
+	m, err := get(key)
 	if err != nil || !m.Full {
 		return mailbox.Message{}, popFileError
 	}

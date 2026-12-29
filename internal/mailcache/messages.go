@@ -60,6 +60,36 @@ func (db *DB) List() ([]mailbox.Message, error) {
 }
 
 func (db *DB) Get(id string) (mailbox.Message, error) {
+	return db.get(id, false)
+}
+
+// GetBody avoids materializing large BLOBs and their base64 representation
+// on the critical path to the first render. SQLite can read length(BLOB)
+// from the record header without reading the overflow pages.
+func (db *DB) GetBody(id string) (mailbox.Message, error) {
+	return db.get(id, true)
+}
+
+// UpdateRichBody replaces just the sanitized display fragment. Never upsert:
+// a refresh that raced with eviction cannot recreate a message or its files.
+func (db *DB) UpdateRichBody(id, rich string) error {
+	if id == "" || rich == "" {
+		return errors.New("邮件缺少标识或排版内容")
+	}
+	result := db.sql.Model(&message{}).Where("id = ? AND full = ?", db.prefix+id, true).
+		UpdateColumn("rich_body", rich)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+const InlineFileLimit = 128 << 10
+
+func (db *DB) get(id string, bodyFirst bool) (mailbox.Message, error) {
 	var row message
 	if err := db.sql.Take(&row, "id = ?", db.prefix+id).Error; err != nil {
 		return mailbox.Message{}, err
@@ -67,6 +97,20 @@ func (db *DB) Get(id string) (mailbox.Message, error) {
 	m, err := row.decode(db.prefix)
 	if err != nil || !m.Full {
 		return m, err
+	}
+	if bodyFirst {
+		var files struct{ Count, Bytes int64 }
+		if err := db.sql.Model(&attachment{}).Where("message_id = ?", row.ID).
+			Select("count(*) AS count, coalesce(sum(length(data)),0) AS bytes").Scan(&files).Error; err != nil {
+			return mailbox.Message{}, err
+		}
+		if files.Count == 0 {
+			return m, nil
+		}
+		if files.Bytes > InlineFileLimit {
+			m.AttachmentsDeferred = true
+			return m, nil
+		}
 	}
 	var files []attachment
 	if err := db.sql.Where("message_id = ?", db.prefix+id).Order("part").Find(&files).Error; err != nil {
@@ -143,6 +187,9 @@ func (db *DB) commit(put []mailbox.Message, remove []string, beforeCommit func()
 }
 
 func save(tx *gorm.DB, prefix string, m mailbox.Message) error {
+	if m.AttachmentsDeferred {
+		return errors.New("不能保存不含附件的阅读副本")
+	}
 	if m.ID == "" {
 		return errors.New("邮件缺少标识")
 	}
