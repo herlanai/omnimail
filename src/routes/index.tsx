@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import {
   Button,
   CeraProvider,
@@ -108,8 +108,30 @@ function SidebarScroll({ children }: { children: ReactNode }) {
   )
 }
 
+// OmniGo's hidden-inset title bar reports a positive height even when zoomed.
+// Full screen writes 0px, sometimes after the last resize. Observe that update
+// directly so the workspace and popups portaled to body change together.
+function useNativeFullscreen(desktop?: boolean) {
+  useLayoutEffect(() => {
+    if (!desktop) return
+    const root = document.documentElement
+    const update = () => {
+      const height = root.style.getPropertyValue("--omnigo-titlebar-height")
+      root.toggleAttribute("data-native-fullscreen", height === "0px")
+    }
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(root, { attributes: true, attributeFilter: ["style"] })
+    return () => {
+      observer.disconnect()
+      root.removeAttribute("data-native-fullscreen")
+    }
+  }, [desktop])
+}
+
 function App() {
   const [state, setState] = useState<State>()
+  useNativeFullscreen(state?.desktop)
   const [selectedSection, setSection] = useState<"chat" | "compose" | Folder>("chat")
   const [chat, setChat] = useState<Chat | null>(null)
   const [text, setText] = useState("")

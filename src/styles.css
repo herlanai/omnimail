@@ -177,8 +177,31 @@ aside {
     1.8px 3px 4px var(--ce-bevel);
 }
 [data-native="true"] .brand {
-  padding-top: var(--omnigo-titlebar-controls-bottom, 31px);
-  height: calc(var(--bar) + 4px + var(--omnigo-titlebar-controls-bottom, 31px));
+  --brand-top: max(var(--omnigo-titlebar-controls-bottom, 31px), var(--fullscreen-top, 0px));
+  padding-top: var(--brand-top);
+  height: calc(var(--bar) + 4px + var(--brand-top));
+}
+/* AppKit can reveal its full-width toolbar over the full-screen web view.
+   Keep the sidebar background flush with the window edge. */
+:root[data-native-fullscreen] {
+  --fullscreen-top: max(48px, env(safe-area-inset-top, 0px));
+}
+[data-native-fullscreen] .shell > main {
+  margin-top: var(--fullscreen-top);
+}
+[data-native-fullscreen] .mail-alerts {
+  top: calc(var(--bar) + var(--fullscreen-top));
+}
+[data-native-fullscreen] dialog.ce-modal {
+  top: var(--fullscreen-top);
+  max-height: min(92dvh, 100dvh - var(--fullscreen-top) - 16px);
+}
+[data-native-fullscreen] .ce-popup {
+  max-height: calc(100dvh - var(--fullscreen-top) - 32px);
+}
+[data-native-fullscreen] .ce-popup.account-menu {
+  /* The account picker opens above the 56px profile button and its footer. */
+  max-height: calc(100dvh - var(--fullscreen-top) - 88px);
 }
 button.ce-button.new-chat {
   --ce-height: 44px;
