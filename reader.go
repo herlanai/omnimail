@@ -46,6 +46,9 @@ type ReaderInput struct {
 }
 
 func readerSnapshot(r ReaderRequest, m mailbox.Message, p service.Prefs) ReaderInput {
+	if m.AISummary != nil {
+		r.Summary = m.AISummary.Text
+	}
 	snapshot := ReaderInput{
 		Subject: m.Subject, From: m.From, To: m.To, Date: m.Date.Local().Format("2006-01-02 15:04"),
 		Body: m.Body, Summary: strings.TrimSpace(r.Summary), Glaze: p.Glaze, Dark: p.Dark, English: r.English,

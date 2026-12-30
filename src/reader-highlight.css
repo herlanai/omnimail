@@ -1,0 +1,14 @@
+mark.reader-highlight,
+.reader-reflow mark.reader-highlight {
+  color: light-dark(#402e0c, #fff4cd);
+  background: light-dark(#ffe6a2, #715522);
+  font-weight: inherit;
+  border-radius: 0.18em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+mark.reader-highlight:focus-visible {
+  outline: 2px solid light-dark(#886321, #f2cf80);
+  outline-offset: 2px;
+}

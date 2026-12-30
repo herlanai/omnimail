@@ -279,8 +279,6 @@ button.ce-button.new-chat {
   --ce-height: 27px;
 }
 .nav-row {
-  --unread-ink: light-dark(#395f4b, #c2e6ce);
-  --unread-glaze: light-dark(#83ab78, #8ac3a3);
   width: 100%;
   height: clamp(37px, 4.6vh, 42px);
   gap: 13px;
@@ -300,10 +298,9 @@ button.ce-button.new-chat {
   background: var(--ce-recess);
 }
 .nav-row[aria-current] {
-  --selection: color-mix(in srgb, var(--unread-glaze) 12%, transparent);
-  background: linear-gradient(var(--selection), var(--selection)), var(--ce-socket);
+  background: var(--ce-socket);
   box-shadow: var(--ce-tiny-inset);
-  color: var(--unread-ink);
+  color: var(--ce-ink);
 }
 .nav-row[aria-current] svg {
   color: inherit;
@@ -325,12 +322,10 @@ button.ce-button.new-chat {
   border-radius: 8px;
 }
 .count[data-kind="unread"] {
-  color: var(--unread-ink);
-  background: color-mix(in srgb, var(--unread-glaze) 18%, var(--rail));
+  color: var(--ce-ink);
   box-shadow: inset 0 1px 0 var(--ce-light);
 }
 .nav-row[aria-current] .count[data-kind="unread"] {
-  background: color-mix(in srgb, var(--unread-glaze) 29%, var(--rail));
   box-shadow:
     inset 0 1px 2px var(--ce-bevel),
     0 1px 0 var(--ce-light);
@@ -441,9 +436,6 @@ main {
   box-shadow: 1px 0 var(--ce-light);
   margin: 0 4px;
 }
-.right-line {
-  margin: 0 9px 0 16px;
-}
 button.ce-button.mode,
 .folder-title {
   font-size: 14px;
@@ -458,50 +450,6 @@ button.ce-button.mode,
 }
 .mode svg {
   color: var(--ce-muted);
-}
-.glazes {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.swatch {
-  display: grid;
-  place-items: center;
-  --pigment: #eee9e0;
-  width: 21px;
-  height: 21px;
-  border-radius: 50%;
-  position: relative;
-  color: #48433e;
-  background: radial-gradient(circle at 30% 22%, #ffffff9e, transparent 70%), var(--pigment);
-  box-shadow:
-    inset 0.9px 1.1px 1px #fff9,
-    inset -1.6px -2px 3.3px #28201426,
-    0 0.5px 1px #2f231d60,
-    1px 2px 3px #33251435;
-  transition: scale 0.18s var(--ce-spring);
-}
-.swatch:hover {
-  scale: 1.13;
-}
-.swatch[aria-pressed="true"]::before {
-  content: "";
-  position: absolute;
-  inset: -5px;
-  border-radius: 50%;
-  box-shadow: var(--ce-tiny-inset);
-}
-.swatch.celadon {
-  --pigment: #a6cbbd;
-}
-.swatch.mist {
-  --pigment: #9ebadf;
-}
-.swatch.rose {
-  --pigment: #e7b5a9;
-}
-.swatch.lilac {
-  --pigment: #bca8d8;
 }
 button.hide-drawer,
 button.show-drawer,
@@ -1406,17 +1354,6 @@ main:has(.mail-pane) > .notice button {
   .suggestions {
     gap: 11px;
   }
-  .glazes {
-    gap: 9px;
-    margin-right: 9px;
-  }
-  .swatch {
-    width: 17px;
-    height: 17px;
-  }
-  .swatch[aria-pressed="true"]::before {
-    inset: -3px;
-  }
   .welcome {
     padding-bottom: 54px;
   }
@@ -1516,14 +1453,6 @@ main:has(.mail-pane) > .notice button {
   }
 }
 @media (max-width: 365px) {
-  .glazes {
-    gap: 7px;
-    margin-right: 3px;
-  }
-  .swatch {
-    width: 14px;
-    height: 14px;
-  }
   button.ce-button.mode {
     padding: 0 3px;
     font-size: 13px;
@@ -1709,16 +1638,6 @@ main:has(.mail-pane) > .notice button {
   .topbar .folder-title {
     display: none;
   }
-  .topbar .right-line {
-    margin: 0 6px;
-  }
-  .topbar .glazes {
-    gap: 9px;
-  }
-  .topbar .swatch {
-    height: 17px;
-    width: 17px;
-  }
 }
 @media (max-width: 530px) {
   .topbar .mode-switch.ce-selector {
@@ -1731,14 +1650,6 @@ main:has(.mail-pane) > .notice button {
   .mode-switch.ce-selector svg {
     display: none;
   }
-  .topbar .glazes {
-    gap: 7px;
-    margin-right: 2px;
-  }
-  .topbar .swatch {
-    width: 14px;
-    height: 14px;
-  }
   .letter-buttons {
     gap: 8px;
   }
@@ -1749,11 +1660,6 @@ main:has(.mail-pane) > .notice button {
   .letter-head {
     flex-wrap: wrap;
     gap: 8px;
-  }
-}
-@media (max-width: 421px) {
-  .topbar .glazes {
-    display: none;
   }
 }
 @media (max-width: 960px) and (min-width: 761px), (max-width: 660px) and (min-width: 531px) {
@@ -1810,4 +1716,22 @@ main:has(.mail-pane) > .notice button {
   white-space: nowrap;
   color: var(--ce-muted);
   font-size: 13px;
+}
+
+/* Keep the open reader, its scroll position and list selection while browsing dates. */
+main[data-calendar="true"] > :is(.mail-pane, .chat) {
+  position: absolute;
+  inset: var(--bar) 0 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.topbar .calendar-toggle[aria-pressed="true"] {
+  background: var(--ce-socket);
+  box-shadow: var(--ce-tiny-inset);
+  color: var(--ce-ink);
+}
+@media (max-width: 345px) {
+  .topbar .mode-switch.ce-selector {
+    width: 138px;
+  }
 }

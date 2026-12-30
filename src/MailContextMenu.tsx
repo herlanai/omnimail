@@ -30,12 +30,14 @@ export function MailContextMenu({
   target,
   message,
   folder,
+  gmailCategories,
   close,
   choose,
 }: {
   target: MenuTarget
   message: Message
   folder: Folder
+  gmailCategories?: boolean
   close: () => void
   choose: (action: MenuAction) => void
 }) {
@@ -73,7 +75,8 @@ export function MailContextMenu({
         : item("star", Flag, t("标为红旗", "Flag"))}
       <hr />
       {moves.move && item("move", FolderInput, t("移动到文件夹…", "Move to folder…"))}
-      {moves.promotions && item("promotions", Megaphone, t("移入广告邮件", "Move to Promotions"))}
+      {moves.promotions &&
+        item("promotions", Megaphone, t(gmailCategories ? "移入推广" : "移入广告邮件", "Move to Promotions"))}
       {moves.subscriptions && item("subscriptions", Rss, t("移入订阅", "Move to Subscriptions"))}
       {moves.inbox && item("inbox", Inbox, t("移回普通收件箱", "Move to Inbox"))}
       {moves.junk && item("junk", ShieldAlert, t("这是垃圾邮件", "Mark as spam"))}

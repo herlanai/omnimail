@@ -7,6 +7,7 @@ export type Account = NonNullable<State["accounts"]>[number]
 export type Chat = NonNullable<Services["mail.chat"]["output"]["chat"]>
 export type Draft = Services["mail.save"]["input"]["draft"]
 export type Message = NonNullable<Services["mail.list"]["output"]["messages"]>[number]
+export type Schedule = Services["calendar.save"]["input"]["event"]
 export type Letter = NonNullable<Services["mail.compose"]["input"]["letter"]>
 export type SettingsTab = "accounts" | "add" | "model"
 export type Session = {
@@ -15,8 +16,21 @@ export type Session = {
   refresh: () => Promise<void>
   settings: (tab: SettingsTab) => void
   select: (email: string) => void
+  calendar: {
+    select: (date: string, id?: string) => void
+    show: (event: Schedule) => void
+    revision: number
+    dismissed: Set<string>
+  }
 }
 const api = new OmniWebClient<Services>()
+class PartialBatchError extends Error {
+  count: number
+  constructor(message: string, count: number) {
+    super(message)
+    this.count = count
+  }
+}
 export const unconfirmedSend = "发送结果未确认，请先在原邮箱核实，避免重复发送"
 export async function call<K extends keyof Services>(
   method: K,
@@ -35,32 +49,52 @@ export async function call<K extends keyof Services>(
     if (method === "mail.send" || method === "mail.receipt") throw new Error(unconfirmedSend)
     throw new Error("与 OmniMail 的连接已中断，请检查服务后重试。若刚刚写信，请先查看草稿箱。")
   }
-  if ("error" in result && result.error) throw new Error(result.error)
+  if ("error" in result && result.error) {
+    if (
+      (method === "mail.deleteBatch" || method === "mail.readFolder") &&
+      "count" in result &&
+      result.count > 0
+    )
+      throw new PartialBatchError(result.error, result.count)
+    throw new Error(result.error)
+  }
   return result
 }
 export function getError(error: unknown) {
-  return feedback(
-    error instanceof Error ? error.message : "操作失败，请稍后重试",
-    document.documentElement.lang === "en",
-  )
+  const en = document.documentElement.lang === "en"
+  const message = feedback(error instanceof Error ? error.message : "操作失败，请稍后重试", en)
+  if (!(error instanceof PartialBatchError)) return message
+  const { count } = error
+  return en
+    ? `Processed ${count} ${count === 1 ? "message" : "messages"}. ${message}`
+    : `已处理 ${count} 封邮件。${message}`
 }
 
-// Keep normal letters on the typed RPC path. Split large payloads into chunks
+// Keep normal requests on the typed RPC path. Split large payloads into chunks
 // below OmniGo's native request limit, including JSON and base64 overhead.
-async function prepareLetter(letter: Letter) {
-  const bytes = new TextEncoder().encode(JSON.stringify(letter))
-  if (bytes.length < 55_000) return { letter }
+async function uploadIfLarge(value: Letter | NonNullable<Message["aiSummary"]>) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value))
+  if (bytes.length < 55_000) return
   let key = ""
   const size = 42 * 1024
   for (let offset = 0; offset < bytes.length; offset += size) {
     const data = btoa(String.fromCharCode(...bytes.subarray(offset, offset + size)))
     key = (await call("mail.upload", { key, offset, data })).key
   }
-  return { upload: key }
+  return key
+}
+
+export async function saveSummary(
+  query: Pick<Message, "folder" | "id" | "date"> & { email: string },
+  summary: NonNullable<Message["aiSummary"]>,
+) {
+  const upload = await uploadIfLarge(summary)
+  await call("mail.saveSummary", upload ? { ...query, upload } : { ...query, summary })
 }
 
 export async function writeLetter(letter: Letter, send: boolean) {
-  const input = await prepareLetter(letter)
+  const upload = await uploadIfLarge(letter)
+  const input = upload ? { upload } : { letter }
   if (!send) return call("mail.compose", input)
   // Only the first call can submit mail. Subsequent requests just wait for
   // this job's receipt, even when SMTP takes longer than the desktop RPC limit.

@@ -20,20 +20,23 @@ import (
 )
 
 type Account struct {
-	Name           string           `json:"name"`
-	Email          string           `json:"email"`
-	Local          bool             `json:"local"`
-	Google         bool             `json:"google,omitempty"` // Legacy account awaiting an app password.
-	Server         *mailbox.Account `json:"server,omitempty"`
-	Unread         int              `json:"unread"`
-	Drafts         int              `json:"drafts"`
-	UnreadByFolder FolderUnread     `json:"unreadByFolder,omitzero"`
-	Folders        []MailFolder     `json:"folders,omitempty"`
+	Name            string           `json:"name"`
+	Email           string           `json:"email"`
+	Local           bool             `json:"local"`
+	Google          bool             `json:"google,omitempty"` // Legacy account awaiting an app password.
+	GmailCategories bool             `json:"gmailCategories,omitempty"`
+	Server          *mailbox.Account `json:"server,omitempty"`
+	Unread          int              `json:"unread"`
+	Drafts          int              `json:"drafts"`
+	UnreadByFolder  FolderUnread     `json:"unreadByFolder,omitzero"`
+	Folders         []MailFolder     `json:"folders,omitempty"`
 }
 
 type FolderUnread struct {
 	Subscriptions int `json:"subscriptions,omitempty"`
 	Promotions    int `json:"promotions,omitempty"`
+	Social        int `json:"social,omitempty"`
+	Updates       int `json:"updates,omitempty"`
 	Starred       int `json:"starred,omitempty"`
 	Junk          int `json:"junk,omitempty"`
 	Trash         int `json:"trash,omitempty"`
@@ -120,6 +123,7 @@ type Service struct {
 	readFlags       sync.Map // (account generation, message) -> tail of pending IMAP Seen changes
 	sending         sync.Map // sendKey -> *atomic.Bool, set if this draft is edited in flight.
 	accountsChanged chan struct{}
+	gmailLookup     gmailLookup
 	// OnMail is installed before serving requests. It runs after the SQLite commit, outside locks.
 	OnMail    func(MailUpdate)
 	transfers transfers
@@ -210,6 +214,11 @@ func (d store) account(email string) (Account, bool) {
 	return Account{}, false
 }
 
+func (d store) gmailCategories(email string) bool {
+	a, ok := d.account(email)
+	return ok && !a.Local && !a.Google && d.Servers[a.Email].SupportsGmailCategories()
+}
+
 // Demo accounts remain on disk and become visible again when no configured
 // mailbox remains. The same filtered account list feeds every sender picker.
 func (d store) visibleAccounts() []Account {
@@ -250,6 +259,10 @@ func (d store) countMessages(a *Account) {
 				folders.Subscriptions++
 			case "promotions":
 				folders.Promotions++
+			case "social":
+				folders.Social++
+			case "updates":
+				folders.Updates++
 			default:
 				if i := d.folderIndex(a.Email, view); i >= 0 {
 					a.Folders[i].Unread++
@@ -276,6 +289,7 @@ func (s *Service) State(_ context.Context, _ struct{}) Snapshot {
 		if !a.Local {
 			server := d.Servers[a.Email]
 			out.Accounts[i].Server = &server
+			out.Accounts[i].GmailCategories = d.gmailCategories(a.Email)
 		}
 		d.countMessages(&out.Accounts[i])
 	}

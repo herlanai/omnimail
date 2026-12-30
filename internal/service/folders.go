@@ -75,7 +75,7 @@ func (d store) folderIndex(email, folder string) int {
 // Keep custom folders in sidebar order so the first matching rule wins.
 // Storing only the system anchor lets a neighboring folder move or disappear
 // without dragging its former siblings along.
-var systemFolderOrder = []string{"inbox", "starred", "drafts", "sent", "subscriptions", "promotions", "junk", "trash"}
+var systemFolderOrder = []string{"inbox", "starred", "drafts", "sent", "subscriptions", "promotions", "social", "updates", "junk", "trash"}
 
 func (d store) folderInsertion(email, after string) (anchor string, index int) {
 	folders := d.Folders[email]
@@ -83,7 +83,7 @@ func (d store) folderInsertion(email, after string) (anchor string, index int) {
 		return cmp.Or(folders[i].After, "trash"), i + 1
 	}
 	rank := slices.Index(systemFolderOrder, after)
-	if rank < 0 {
+	if rank < 0 || d.systemFolder(email, after) == "" {
 		return "", -1
 	}
 	// Immediately after a system row means before any custom rows in its group.
@@ -95,11 +95,18 @@ func (d store) folderInsertion(email, after string) (anchor string, index int) {
 	return after, len(folders)
 }
 
+func (d store) systemFolder(email, view string) string {
+	if (view == "social" || view == "updates") && !d.gmailCategories(email) {
+		return ""
+	}
+	return physicalFolder(view)
+}
+
 func (d store) sourceFolder(email, view string) string {
 	if strings.HasPrefix(view, "custom-") && d.folderIndex(email, view) >= 0 {
 		return "inbox"
 	}
-	return physicalFolder(view)
+	return d.systemFolder(email, view)
 }
 
 func validLabel(text string, limit int) bool {
@@ -141,6 +148,10 @@ func (s *Service) Folder(ctx context.Context, r FolderInput) FolderResult {
 			}
 		}
 		switch strings.ToLower(r.Name) {
+		case "推广", "社交", "动态", "social", "updates":
+			if d.gmailCategories(owner) {
+				return FolderResult{Error: "该文件夹名称已存在"}
+			}
 		case "收件箱", "星标邮件", "草稿箱", "已发送", "订阅", "广告邮件", "垃圾邮件", "已删除",
 			"inbox", "starred", "drafts", "sent", "subscriptions", "promotions", "spam", "trash":
 			return FolderResult{Error: "该文件夹名称已存在"}
@@ -333,15 +344,21 @@ func (d store) routeArrivals(email string, put []mailbox.Message) map[string]str
 	return routed
 }
 
+const staleSelection = "匹配结果已变化，请重新预览"
+
 // Bind the preview to the source, destination, condition and exact selection.
 // The optional "also move future messages" switch does not change the selection.
 func moveToken(r MoveInput, value string, ids []string) string {
+	return selectionToken(ids, r.Email, r.Folder, r.ID, r.Destination, r.Kind, value)
+}
+
+func selectionToken(ids []string, fields ...string) string {
 	// Flag updates can reorder equal-date rows without changing the selection.
 	ordered := slices.Clone(ids)
 	slices.Sort(ordered)
 	h := sha256.New()
 	enc := json.NewEncoder(h)
-	_ = enc.Encode([]string{r.Email, r.Folder, r.ID, r.Destination, r.Kind, value})
+	_ = enc.Encode(fields)
 	_ = enc.Encode(ordered)
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -410,7 +427,7 @@ func (s *Service) Move(ctx context.Context, r MoveInput) MoveResult {
 		return result
 	}
 	if r.Kind != "single" && r.Token != result.Token {
-		return MoveResult{Error: "匹配结果已变化，请重新预览"}
+		return MoveResult{Error: staleSelection}
 	}
 	if len(ids) == 0 && !r.Automatic {
 		return MoveResult{Error: "未找到匹配邮件"}

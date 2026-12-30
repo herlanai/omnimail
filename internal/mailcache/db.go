@@ -118,6 +118,10 @@ func (db *DB) init(owner string, created bool) error {
 		}
 	}
 	if !created {
+		// Upgrade pre-summary caches in place, preserving MIME and attachment rows.
+		if !db.sql.Migrator().HasColumn(&message{}, "ai_summary") {
+			return db.sql.Migrator().AddColumn(&message{}, "AISummary")
+		}
 		return nil
 	}
 	return db.sql.Transaction(func(tx *gorm.DB) error {

@@ -88,7 +88,7 @@ func (s *Service) storeWarmBodies(ctx context.Context, key bodyFolder, ids []str
 		// Physical INBOX also contains promotions and subscriptions.
 		for i, row := range index {
 			if row.ID == m.ID && row.Folder == key.folder && !row.Full {
-				m.Unread, m.Starred = row.Unread, row.Starred
+				m.Unread, m.Starred, m.GmailCategory = row.Unread, row.Starred, row.GmailCategory
 				put = append(put, m)
 				index[i] = summary(m)
 				break

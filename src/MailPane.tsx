@@ -3,16 +3,15 @@ import { Button, IconButton, Input, Surface, Spinner, Avatar } from "@openvibeki
 import { ChevronLeft, ChevronRight, Pin, MailOpen, RefreshCw, Search, Star } from "lucide-react"
 import { call, getError, readMessage, type Letter, type Message, type Session } from "./api"
 import { useLocale } from "./locale"
-import { feedback } from "./feedback"
+import { feedback, gmailCategoryWarning } from "./feedback"
 import { MailDivider, useMailSplit } from "./MailDivider"
 import { Reader, openPreview, previewWindow } from "./Reader"
-import type { useReaderSummaries } from "./ReaderAI"
 import { formattedBody } from "./ReaderBody"
 import { MailContextMenu, type MenuAction } from "./MailContextMenu"
 import type { MenuTarget } from "./ContextMenu"
 import { exportMessage, messageLetter, type MailAction } from "./mail-actions"
 import { Sender } from "./shared"
-import { isInboxView, type Folder } from "./folders"
+import { isGmailCategory, type Folder } from "./folders"
 import { MoveMailDialog } from "./MoveMailDialog"
 
 export type PendingRead = { email: string; folder: Folder; id: string; result: Promise<unknown> }
@@ -25,9 +24,9 @@ function dateLabel(iso: string, en: boolean) {
 
 export function MailPane({
   session,
-  summaries,
   folder,
   cacheVersion,
+  folderVersion,
   refreshCounts,
   notify,
   pendingReads,
@@ -39,9 +38,9 @@ export function MailPane({
   reply,
 }: {
   session: Session
-  summaries: ReturnType<typeof useReaderSummaries>
   folder: Folder
   cacheVersion: number
+  folderVersion: number
   refreshCounts: () => Promise<void>
   notify: (note: string) => void
   pendingReads: RefObject<Set<PendingRead>>
@@ -53,7 +52,7 @@ export function MailPane({
   reply: (s: string, initial?: Letter, original?: string) => void
 }) {
   const { t, en } = useLocale()
-  const { email, local } = session.account
+  const { email, local, gmailCategories } = session.account
   const pop = session.account.server?.protocol === "pop3"
   const outgoing = folder === "drafts" || folder === "sent"
   const [rows, setRows] = useState<Message[]>([])
@@ -175,16 +174,18 @@ export function MailPane({
       list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" })
   }, [selected?.id, layout.split])
   const appliedCache = useRef(cacheVersion)
+  const appliedFolder = useRef(folderVersion)
   useEffect(() => {
     let current = true
     setError("")
     // Keep the current list and open letter usable during a manual refresh.
     if (version === 0) setLoading(true)
     setWarning("")
-    // Opening a new-mail alert already has a fresh snapshot. Manual refresh
+    // Alert and calendar links target a specific local snapshot. Manual refresh
     // still goes through the network as usual.
-    const fromAlert = cachedOnly && version === 0
-    const sync = !fromAlert && !local && (!pop || folder === "inbox")
+    const fromLink = cachedOnly && version === 0
+    const sync =
+      !fromLink && !local && (!pop || folder === "inbox" || (gmailCategories && isGmailCategory(folder)))
     async function load() {
       try {
         if (sync) {
@@ -200,10 +201,10 @@ export function MailPane({
           setSyncing(true)
         }
         const started = flagVersion.current
-        let result = await call("mail.list", { email, folder, cached: fromAlert || undefined })
+        let result = await call("mail.list", { email, folder, cached: fromLink || undefined })
         if (!current) return
         const messages = [...(result.messages ?? [])]
-        const targetId = fromAlert && initialMessageId
+        const targetId = fromLink && initialMessageId
         // Pins or an old Date header can put a new arrival on a later page.
         // Stay on the cached snapshot and never substitute another email.
         if (targetId) {
@@ -224,7 +225,12 @@ export function MailPane({
         if (targetId) {
           const target = loaded.find((row) => row.id === targetId)
           if (target) void read(target)
-          else notify(t("这封邮件已不在收件箱中。", "This message is no longer in the inbox."))
+          else
+            notify(
+              folder === "inbox"
+                ? t("这封邮件已不在收件箱中。", "This message is no longer in the inbox.")
+                : t("这封邮件已不在此文件夹中。", "This message is no longer in this folder."),
+            )
         }
         if (sync) void refreshCounts()
       } catch (e) {
@@ -240,13 +246,12 @@ export function MailPane({
     return () => {
       current = false
     }
-  }, [email, folder, version, pop, local, cachedOnly, initialMessageId])
+  }, [email, folder, version, pop, local, gmailCategories, cachedOnly, initialMessageId])
   useEffect(() => {
-    const localChanged = appliedLocal.current !== localVersion
+    const bulkChanged = appliedFolder.current !== folderVersion
+    const localChanged = appliedLocal.current !== localVersion || bulkChanged
     if ((!localChanged && appliedCache.current === cacheVersion) || loading || syncing || paging || reading)
       return
-    const inbox = isInboxView(folder)
-    if (!localChanged && !outgoing && !inbox && !(pop && folder === "starred")) return
     // Refresh all loaded pages together. Leave the reader, filter, focus and
     // scroll containers mounted even if the open message leaves the list.
     let active = true
@@ -262,9 +267,13 @@ export function MailPane({
       } while (more && messages.length < rows.length)
       appliedCache.current = cacheVersion
       appliedLocal.current = localVersion
-      if (reconcileMove.current) {
+      appliedFolder.current = folderVersion
+      if (reconcileMove.current || bulkChanged) {
         reconcileMove.current = false
         setDetails((current) => (current && messages.some((m) => m.id === current.id) ? current : undefined))
+        setPreview((current) =>
+          current && messages.some((m) => m.id === current.row.id) ? current : undefined,
+        )
       }
       const updated = withReadFlags(messages, started)
       setRows(updated)
@@ -274,7 +283,9 @@ export function MailPane({
         return current && row && row.unread !== current.unread ? { ...current, unread: row.unread } : current
       })
       setMore(more)
-      setWarning("")
+      // Re-reading a delivery from disk doesn't confirm that Gmail's
+      // category lookup succeeded. The next live refresh can clear it.
+      setWarning((current) => (current === gmailCategoryWarning ? current : ""))
     }
     void refreshCache().catch(() => {
       if (active && localChanged)
@@ -286,10 +297,9 @@ export function MailPane({
   }, [
     localVersion,
     cacheVersion,
+    folderVersion,
     email,
     folder,
-    outgoing,
-    pop,
     loading,
     syncing,
     paging,
@@ -351,7 +361,7 @@ export function MailPane({
       } else {
         const moved = {
           unstar: t("已取消星标", "Star removed"),
-          promotions: t("已归入广告邮件", "Moved to Promotions"),
+          promotions: t(gmailCategories ? "已归入推广" : "已归入广告邮件", "Moved to Promotions"),
           subscriptions: t("已归入订阅", "Moved to Subscriptions"),
           inbox: t("已移回收件箱", "Moved back to Inbox"),
           trash: t("已移入已删除", "Moved to Trash"),
@@ -389,7 +399,6 @@ export function MailPane({
           query,
           english: en,
           reflow: session.state.prefs.reflow,
-          summary: summaries.get(m),
         })
       } else if (
         action === "window" ||
@@ -421,7 +430,7 @@ export function MailPane({
                 dark,
                 en,
                 rich: formattedBody(message.richBody, dark, reflow),
-                summary: summaries.get(message),
+                summary: message.aiSummary?.text,
               },
               view,
             )
@@ -620,6 +629,7 @@ export function MailPane({
           target={menu}
           message={target}
           folder={folder}
+          gmailCategories={gmailCategories}
           close={closeMenu}
           choose={(action) => void choose(target, action)}
         />
@@ -632,8 +642,13 @@ export function MailPane({
             <Reader
               key={selected.id}
               m={selected}
-              summary={summaries.get(selected)}
-              onSummary={(text) => summaries.save(selected, text)}
+              onSummary={(aiSummary) =>
+                setDetails((current) =>
+                  current?.id === selected.id && current.date === selected.date
+                    ? { ...current, aiSummary }
+                    : current,
+                )
+              }
               preview={preview && { error: preview.error, retry: () => void read(preview.row) }}
               files={
                 pendingFiles

@@ -685,3 +685,197 @@ dialog.ce-modal.reader-ai-dialog {
   color: var(--dim);
   transform: rotate(30deg);
 }
+
+.summary-link {
+  display: inline;
+  font: inherit;
+  font-weight: 550;
+  color: light-dark(#674294, #d3b6ff);
+  border-radius: 3px;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 58%, transparent);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  white-space: inherit;
+  text-align: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.summary-link:is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.reader-summary-bar small {
+  font-size: 12px;
+  margin-right: 6px;
+}
+.summary-return {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: light-dark(#715c95, #cdbbee);
+  margin-inline: var(--mail-gutter);
+  font-size: 13px;
+}
+.summary-return button {
+  flex: none;
+  color: inherit;
+}
+.summary-return bdi {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.summary-sources {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.summary-sources legend {
+  font-weight: 550;
+  font-size: 13px;
+  margin-bottom: 7px;
+}
+.summary-sources > div {
+  max-height: min(175px, 26dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 3px;
+}
+.summary-sources label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 5px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.summary-sources label:hover {
+  background: var(--ce-well);
+}
+.summary-sources label > span:last-child {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.summary-sources label > span > :is(bdi, small) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.summary-sources small {
+  color: var(--ce-muted);
+  font-size: 12px;
+}
+dialog.ce-modal.source-mail {
+  width: min(740px, 94vw);
+}
+.source-mail .ce-modal-body {
+  min-width: 0;
+  gap: 18px;
+  overscroll-behavior: contain;
+}
+.source-headers {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--ce-line);
+  color: var(--ce-muted);
+}
+.source-headers h2 {
+  font-size: 19px;
+  margin-bottom: 12px;
+  line-height: 1.35;
+}
+.source-headers div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-bottom: 4px;
+}
+.source-headers div bdi:first-child,
+.source-headers h2 {
+  color: var(--ce-ink);
+  font-weight: 620;
+}
+.source-headers time {
+  margin-left: auto;
+}
+.source-mail .reader-body {
+  max-height: 52dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.source-mail .ce-modal-body .reader-body p {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.reader-calendar {
+  --tone: light-dark(#466683, #b4d3ed);
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin-top: 20px;
+  padding: 12px 10px 12px 16px;
+  background: color-mix(in srgb, var(--tone) 8%, transparent);
+  border-radius: 16px;
+  color: var(--tone);
+}
+.reader-calendar[data-linked="true"] {
+  --tone: light-dark(#396857, #aedfc9);
+  padding-right: 14px;
+}
+.reader-calendar-info {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.reader-calendar-info strong {
+  font-weight: 610;
+  font-size: 13px;
+}
+.reader-calendar-info span {
+  color: var(--dim);
+}
+.reader-calendar .ce-button {
+  flex: none;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.reader-calendar .ce-icon {
+  margin-left: -5px;
+  color: var(--dim);
+}
+@container mail-reader (max-width: 440px) {
+  .reader-calendar {
+    gap: 6px;
+    padding: 10px 5px 10px 12px;
+  }
+  .reader-calendar > svg {
+    display: none;
+  }
+  .reader-calendar-info {
+    display: grid;
+    font-size: 12px;
+  }
+  .reader-calendar button:not(.ce-icon) {
+    padding-inline: 9px;
+  }
+}
+@container mail-reader (max-width: 355px) {
+  .reader-actions .ce-button {
+    --ce-height: 30px;
+    width: 30px;
+  }
+}

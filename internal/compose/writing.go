@@ -55,8 +55,6 @@ func readingTask(mode, instruction string, en english) (string, error) {
 	case "reply":
 		return en.choose("根据原信和用户的 instruction 写一封简洁的回复。默认使用原信语言。用户未表态时不要代为承诺或接受邀请。只写回复正文，不引用原信。",
 			"Draft a concise reply using the original email and the user's instruction. Default to the language of the original. Do not accept invitations or make commitments unless the user asks. Return the reply body without quoting the original."), nil
-	case "summarize":
-		return en.choose("用简体中文简要概括来信目的、主要结论和重要日期。区分已确定的事项和提议。", "Summarize the purpose, key decisions and important dates briefly in English. Distinguish proposals from confirmed decisions."), nil
 	case "actions":
 		return en.choose("用简体中文逐行列出邮件中明确的待办事项。仅在原文明确时注明负责人和期限。没有待办时只写「暂无明确的待办事项」。", "List explicit action items in English, one per line. Include an owner or deadline only if stated. If none, return only “No explicit action items.”"), nil
 	case "translateText":
@@ -76,20 +74,40 @@ func readingTask(mode, instruction string, en english) (string, error) {
 // Rewrite returns an editor suggestion (Markdown) or reader preview (plain
 // text). No envelope or mailbox access is necessary for either operation.
 func Rewrite(ctx context.Context, cfg Config, mode, body, instruction string, englishUI bool) (string, error) {
+	text, _, err := RewriteWithSources(ctx, cfg, mode, body, instruction, englishUI, nil)
+	return text, err
+}
+
+// RewriteWithSources accepts earlier plain-text bodies only for summaries.
+// A citation refers to a position in this request, never a mailbox identifier.
+func RewriteWithSources(ctx context.Context, cfg Config, mode, body, instruction string, englishUI bool, earlier []string) (string, []Citation, error) {
 	en := english(englishUI)
 	if strings.TrimSpace(cfg.Model) == "" || strings.TrimSpace(cfg.BaseURL) == "" {
-		return "", errors.New(en.choose("请先在设置中配置 AI 模型。", "Set up an AI model in Settings first."))
+		return "", nil, errors.New(en.choose("请先在设置中配置 AI 模型。", "Set up an AI model in Settings first."))
 	}
-	if len(body)+len(instruction) > maxWritingBytes || len(instruction) > 10_000 {
-		return "", errors.New(en.choose("正文或写作要求过长，请精简后重试。", "Please shorten the body or your instructions and try again."))
+	if len(earlier) > MaxEarlierMessages || len(earlier) > 0 && mode != "summarize" {
+		return "", nil, errors.New(en.choose("仅生成摘要时可附带最多 7 封往来邮件。", "Only summaries can include up to 7 earlier messages."))
 	}
-	if strings.ContainsRune(body, 0) || strings.ContainsRune(instruction, 0) || containsDataURI(body) || containsDataURI(instruction) {
-		return "", errors.New(en.choose("请移除内嵌图片或文件后再使用 AI 写作。", "Remove inline images or files before using AI writing."))
+	total := 0
+	for _, text := range append([]string{body, instruction}, earlier...) {
+		total += len(text)
+		if total > maxWritingBytes || len(instruction) > 10_000 {
+			return "", nil, errors.New(en.choose("正文或写作要求过长，请精简后重试。", "Please shorten the body or your instructions and try again."))
+		}
+		if strings.ContainsRune(text, 0) || containsDataURI(text) {
+			return "", nil, errors.New(en.choose("请移除内嵌图片或文件后再使用 AI 写作。", "Remove inline images or files before using AI writing."))
+		}
 	}
 	instruction = strings.TrimSpace(instruction)
+	input := map[string]any{"body": body, "instruction": instruction}
 	prompt := en.choose(writingPrompt, writingPromptEN)
 	var task string
 	switch mode {
+	case "summarize":
+		prompt = summaryTask(en, len(earlier) > 0)
+		if len(earlier) > 0 {
+			input["earlier"] = earlier
+		}
 	case "polish":
 		task = en.choose("润色正文，改善语法和行文，保留原意和语气。", "Polish grammar, clarity and flow while retaining the author's voice and meaning.")
 	case "shorten":
@@ -98,7 +116,7 @@ func Rewrite(ctx context.Context, cfg Config, mode, body, instruction string, en
 		task = en.choose("翻译全文。若未指定目标语言，中文翻译为英文，其余语言翻译为简体中文。", "Translate the entire body. Unless a target language is specified, translate English to Simplified Chinese and other languages to English.")
 	case "custom":
 		if instruction == "" {
-			return "", errors.New(en.choose("请填写写作要求。", "Describe what you would like to write."))
+			return "", nil, errors.New(en.choose("请填写写作要求。", "Describe what you would like to write."))
 		}
 		task = en.choose("根据用户的写作要求起草或修改正文。", "Draft or revise the body according to the user's instruction.")
 	default:
@@ -106,24 +124,27 @@ func Rewrite(ctx context.Context, cfg Config, mode, body, instruction string, en
 		var err error
 		task, err = readingTask(mode, instruction, en)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	if mode != "custom" && strings.TrimSpace(body) == "" {
-		return "", errors.New(en.choose("请先输入邮件正文。", "Enter an email body first."))
+		return "", nil, errors.New(en.choose("请先输入邮件正文。", "Enter an email body first."))
 	}
-	raw, err := completion(ctx, cfg, en, prompt+task, map[string]any{"body": body, "instruction": instruction})
+	raw, err := completion(ctx, cfg, en, prompt+task, input)
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
-		return "", errors.New(en.choose("写作已取消或超时。", "Writing was canceled or timed out."))
+		return "", nil, errors.New(en.choose("写作已取消或超时。", "Writing was canceled or timed out."))
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	out := unwrapMarkdown(raw)
 	if strings.TrimSpace(out) == "" || len(out) > maxWritingBytes || strings.ContainsRune(out, 0) || containsDataURI(out) {
-		return "", errors.New(en.choose("模型返回的正文为空、过长或含有内嵌文件，请重试。", "The result is empty, too long or contains an inline file. Please try again."))
+		return "", nil, errors.New(en.choose("模型返回的正文为空、过长或含有内嵌文件，请重试。", "The result is empty, too long or contains an inline file. Please try again."))
 	}
-	return out, nil
+	if mode == "summarize" {
+		return parseSummary(out, append([]string{body}, earlier...), en)
+	}
+	return out, nil, nil
 }
 
 func unwrapMarkdown(text string) string {

@@ -122,6 +122,20 @@ func TestReaderSnapshotAndPage(t *testing.T) {
 	}
 }
 
+func TestReaderUsesSavedSummary(t *testing.T) {
+	m := mailbox.Message{Body: "Original message", AISummary: &mailbox.AISummary{
+		Text: "Updated summary", Count: 2,
+		Links: []mailbox.SummaryLink{{Phrase: "Updated", Quote: "Private evidence"}},
+	}}
+	for _, request := range []ReaderRequest{{}, {Summary: "Stale summary"}} {
+		snapshot := readerSnapshot(request, m, service.Prefs{})
+		raw, err := json.Marshal(snapshot)
+		if err != nil || snapshot.Summary != m.AISummary.Text || snapshot.Body != m.Body || strings.Contains(string(raw), "Private evidence") {
+			t.Fatalf("unexpected standalone reader snapshot %s: %v", raw, err)
+		}
+	}
+}
+
 func TestReaderSummaryBetweenHeadersAndBody(t *testing.T) {
 	const summary = "Review & reply\n</p></details><script>bad()</script>"
 	msg := mailbox.Message{Subject: "Trip", Body: "Plain message", RichBody: "<p>Formatted message</p>"}

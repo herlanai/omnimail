@@ -74,7 +74,7 @@ func (s *session) selectedMessage(key, id string, readOnly bool) (folder, *imapc
 	}
 	row := rows[0]
 	if f.UIDValidity == 0 || row.UID != uid || row.Envelope == nil || s.id(f, uid, row.Envelope.MessageID) != id ||
-		slices.Contains(row.Flags, imap.FlagDeleted) || (key == "starred" && f.name == "INBOX" && !slices.Contains(row.Flags, imap.FlagFlagged)) {
+		!f.includes(row.Flags) {
 		return folder{}, nil, errStale
 	}
 	return f, row, nil

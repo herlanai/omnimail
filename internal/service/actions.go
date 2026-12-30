@@ -33,6 +33,14 @@ func (d store) inboxCategory(email string, m mailbox.Message) string {
 	if override := d.Categories[email][m.ID]; d.sourceFolder(email, override) == "inbox" {
 		return override
 	}
+	// A known Gmail result, including the primary inbox, takes precedence
+	// over local heuristics. Keep the latter for mail without a result.
+	switch m.GmailCategory {
+	case "inbox", "promotions", "social", "updates":
+		if d.gmailCategories(email) {
+			return m.GmailCategory
+		}
+	}
 	subject := strings.ToLower(strings.TrimSpace(m.Subject))
 	for _, prefix := range []string{"re:", "fw:", "fwd:", "回复:", "回复：", "转发:", "转发："} {
 		if strings.HasPrefix(subject, prefix) {
@@ -61,7 +69,7 @@ func (d store) inboxCategory(email string, m mailbox.Message) string {
 
 func physicalFolder(view string) string {
 	switch view {
-	case "promotions", "subscriptions":
+	case "promotions", "subscriptions", "social", "updates":
 		return "inbox"
 	case "inbox", "starred", "sent", "drafts", "junk", "trash":
 		return view
@@ -232,7 +240,9 @@ func (s *Service) actionFrom(ctx context.Context, d store, r ActionInput, apply 
 	}
 
 	index := d.localIndex(a.Email, r.Folder, r.ID)
-	if (local || strings.HasPrefix(r.Folder, "custom-")) && index < 0 {
+	// The same IMAP UID can move between Gmail tabs after a refresh.
+	// Revalidate the view before a stale selection reaches the server.
+	if index < 0 && (local || strings.HasPrefix(r.Folder, "custom-") || source == "inbox" && d.gmailCategories(a.Email)) {
 		return Status{staleMessage}
 	}
 	moving := !localCategory && (r.Action == "junk" || r.Action == "trash" || r.Action == "inbox")

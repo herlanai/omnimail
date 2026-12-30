@@ -70,6 +70,23 @@ func (s *Service) Upload(_ context.Context, p Part) Progress {
 	f.body.Write(b)
 	return Progress{Key: p.Key}
 }
+
+func uploaded[T any](ctx context.Context, s *Service, key string) *T {
+	t := &s.transfers
+	t.Lock()
+	defer t.Unlock()
+	f := t.items[key]
+	if ctx.Err() != nil || f == nil || f.download || time.Now().After(f.expires) {
+		return nil
+	}
+	delete(t.items, key)
+	var value T
+	if json.Unmarshal(f.body.Bytes(), &value) != nil {
+		return nil
+	}
+	return &value
+}
+
 func (s *Service) Download(_ context.Context, p Part) Progress {
 	t := &s.transfers
 	t.Lock()
@@ -93,7 +110,14 @@ func (s *Service) details(m mailbox.Message) MailResult {
 	m.HTML = ""
 	result := MailResult{Messages: []mailbox.Message{m}}
 	b, err := json.Marshal(m)
-	if err != nil || len(b) > maxTransfer {
+	limit := maxTransfer
+	if len(b) > limit && m.AISummary != nil && m.AISummary.Valid() {
+		// Saving a bounded local summary must not push previously readable
+		// mail with large attachments over the original message size limit.
+		extra, _ := json.Marshal(m.AISummary)
+		limit += len(extra) + len(`,"aiSummary":`)
+	}
+	if err != nil || len(b) > limit {
 		return MailResult{Error: "邮件过大，无法在此打开"}
 	}
 	if len(b) < 2<<20 {

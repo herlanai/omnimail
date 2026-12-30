@@ -55,8 +55,13 @@ func (s *Service) listWith(ctx context.Context, r MailQuery, fetch popFetcher, i
 	var out MailResult
 	if !a.Local && !r.Cached && r.Offset == 0 {
 		var err error
-		if !d.localMail(a) || r.Folder == "inbox" {
-			_, err = s.syncFolder(ctx, d, a.Email, source, fetch, imap)
+		gmailTab := r.Folder == "promotions" || r.Folder == "social" || r.Folder == "updates"
+		if !d.localMail(a) || r.Folder == "inbox" || gmailTab && d.gmailCategories(a.Email) {
+			var result *inboxSync
+			result, err = s.syncFolder(ctx, d, a.Email, source, fetch, imap)
+			if result != nil {
+				out.Warning = result.categoryWarning
+			}
 		}
 		current := s.read()
 		if !sameAccount(d, current, a.Email) {
@@ -148,6 +153,7 @@ func (s *Service) readWith(ctx context.Context, r MailQuery, read imapReader) Ma
 	if d.sourceFolder(a.Email, r.Folder) == "inbox" {
 		m.Folder = r.Folder
 	}
+	d.resolveSummaryFolders(a.Email, m.AISummary)
 	// A cold IMAP read has already stored the complete MIME message. Match
 	// GetBody on subsequent opens without sending large files over the bridge.
 	if r.BodyFirst {

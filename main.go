@@ -72,6 +72,9 @@ func register(ctx context.Context, s *service.Service) *bindings {
 	}
 	bind(b, "app.state", s.State)
 	bind(b, "app.preferences", s.Preferences)
+	bind(b, "calendar.list", s.ListEvents)
+	bind(b, "calendar.save", s.SaveEvent)
+	bind(b, "calendar.delete", s.DeleteEvent)
 	bind(b, "contact.update", s.Contact)
 	bind(b, "account.connect", s.Connect)
 	bind(b, "account.test", s.TestAccount)
@@ -79,6 +82,8 @@ func register(ctx context.Context, s *service.Service) *bindings {
 	bind(b, "model.configure", s.Configure)
 	bind(b, "mail.list", s.List)
 	bind(b, "mail.read", s.Read)
+	bind(b, "mail.summarySources", s.SummarySources)
+	bind(b, "mail.saveSummary", s.SaveSummary)
 	var desktop *omnigo.Application
 	b.desktop = append(b.desktop, func(app *omnigo.Application) error {
 		desktop = app
@@ -116,6 +121,7 @@ func register(ctx context.Context, s *service.Service) *bindings {
 	bind(b, "mail.action", s.Action)
 	bind(b, "mail.folder", s.Folder)
 	bind(b, "mail.readFolder", s.ReadFolder)
+	bind(b, "mail.deleteBatch", s.DeleteBatch)
 	bind(b, "mail.move", s.Move)
 	bind(b, "mail.upload", s.Upload)
 	bind(b, "mail.download", s.Download)

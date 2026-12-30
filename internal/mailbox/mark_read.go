@@ -8,9 +8,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 )
 
-// MarkInboxRead uses one read-write SELECT for the physical INBOX. The result
-// contains only confirmed Seen flags, including when a later batch fails.
-func MarkInboxRead(ctx context.Context, a Account, ids []string) (map[string]bool, error) {
+func expectedUIDs(ids []string) (map[imap.UID]string, error) {
 	expected := make(map[imap.UID]string, len(ids))
 	for _, id := range ids {
 		uid, err := lookupUID(id)
@@ -19,15 +17,22 @@ func MarkInboxRead(ctx context.Context, a Account, ids []string) (map[string]boo
 		}
 		expected[uid] = id
 	}
-	if len(expected) == 0 {
-		return nil, nil
+	return expected, nil
+}
+
+// MarkFolderRead uses one read-write SELECT for the source mailbox. The result
+// contains only confirmed Seen flags, including when a later batch fails.
+func MarkFolderRead(ctx context.Context, a Account, key string, ids []string) (map[string]bool, error) {
+	expected, err := expectedUIDs(ids)
+	if err != nil || len(expected) == 0 {
+		return nil, err
 	}
 	s, err := connect(ctx, a)
 	if err != nil {
 		return nil, err
 	}
 	defer s.close()
-	f, err := s.open("inbox", false)
+	f, err := s.open(key, false)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +49,7 @@ func MarkInboxRead(ctx context.Context, a Account, ids []string) (map[string]boo
 		var target imap.UIDSet
 		for _, row := range rows {
 			id := expected[row.UID]
-			if row.UID == 0 || !set.Contains(row.UID) || row.Envelope == nil || slices.Contains(row.Flags, imap.FlagDeleted) ||
+			if row.UID == 0 || !set.Contains(row.UID) || row.Envelope == nil || !f.includes(row.Flags) ||
 				s.id(f, row.UID, row.Envelope.MessageID) != id {
 				continue
 			}

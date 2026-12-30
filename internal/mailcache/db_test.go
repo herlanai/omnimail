@@ -245,6 +245,40 @@ func TestApplyRollback(t *testing.T) {
 	matchMessage(t, db, one)
 }
 
+func TestApplyDeletionRollback(t *testing.T) {
+	db := openCache(t, t.TempDir(), "owner")
+	m := example("pop-item")
+	m.Folder = "trash"
+	for _, cache := range []*DB{db, db.POP()} {
+		if err := cache.Apply([]mailbox.Message{m}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail := errors.New("workspace failure")
+	abort := func() error { return fail }
+	dest := example("moved")
+	dest.Folder = "trash"
+	if err := db.ApplyDeletion([]mailbox.Message{dest}, []string{m.ID}, map[string]string{m.ID: dest.ID}, abort); !errors.Is(err, fail) {
+		t.Fatal(err)
+	}
+	if err := db.POP().ApplyDeletion(nil, []string{m.ID}, map[string]string{m.ID: ""}, abort); !errors.Is(err, fail) {
+		t.Fatal(err)
+	}
+	matchMessage(t, db, m)
+	matchMessage(t, db.POP(), m)
+	if ids, err := db.POP().DeletedPOP(); err != nil || len(ids) != 0 {
+		t.Fatal("purged UIDL survived failed workspace update", err)
+	}
+	if err := db.POP().ApplyDeletion(nil, []string{m.ID}, map[string]string{m.ID: ""}, nil); err != nil {
+		t.Fatal(err)
+	}
+	matchMessage(t, db, m)
+	var count int64
+	if err := db.sql.Model(&attachment{}).Where("message_id = ?", db.POP().prefix+m.ID).Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("orphaned POP attachments", err)
+	}
+}
+
 func TestRejectsMismatchedOrDamagedDatabase(t *testing.T) {
 	root := t.TempDir()
 	reject := func(owner string) {

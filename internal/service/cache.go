@@ -186,6 +186,7 @@ func (s *Service) initMail(legacy map[string][]mailbox.Message) error {
 }
 
 func summary(m mailbox.Message) mailbox.Message {
+	m.AISummary = nil
 	m.Body, m.Markdown, m.HTML, m.RichBody, m.Attachments = "", "", "", "", nil
 	return m
 }
@@ -226,12 +227,21 @@ func sameAccount(before, after store, email string) bool {
 // A change carries only the affected rows. Full=false patches envelope/flags
 // while retaining any existing body and attachments in the database.
 func (s *Service) changeMail(email string, put []mailbox.Message, remove []string, change func(*store)) error {
-	return s.commitMail(email, put, remove, change, nil)
+	return s.commitMail(email, mailChange{put: put, remove: remove, change: change})
 }
 
-func (s *Service) commitMail(email string, put []mailbox.Message, remove []string, change func(*store), inbox *inboxSync) error {
+type mailChange struct {
+	put     []mailbox.Message
+	remove  []string
+	change  func(*store)
+	inbox   *inboxSync
+	deleted map[string]string // confirmed source IDs to Trash IDs, empty when removed only
+}
+
+func (s *Service) commitMail(email string, batch mailChange) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	put, remove, change, inbox := batch.put, batch.remove, batch.change, batch.inbox
 	next := s.data
 	routed := s.data.routeArrivals(email, put)
 	var publish func() error
@@ -266,6 +276,8 @@ func (s *Service) commitMail(email string, put []mailbox.Message, remove []strin
 		defer db.Close()
 		if inbox != nil {
 			err = db.ApplyInbox(put, remove, inbox.source, inbox.advance, publish)
+		} else if batch.deleted != nil {
+			err = db.ApplyDeletion(put, remove, batch.deleted, publish)
 		} else {
 			err = db.ApplyWith(put, remove, publish)
 		}
@@ -316,6 +328,7 @@ var popFileError = errors.New("无法读取本机邮件，请刷新收件箱或�
 // Bound IPC list payloads without truncating the stored message.
 func listSummary(m mailbox.Message) mailbox.Message {
 	m = summary(m)
+	m.HeaderID, m.ParentIDs = "", nil // Only the open reader needs thread metadata.
 	m.From, m.FromName = shorten(m.From, 320), shorten(m.FromName, 180)
 	m.To, m.Cc, m.Bcc = shorten(m.To, 420), shorten(m.Cc, 420), shorten(m.Bcc, 420)
 	m.Subject, m.Preview = shorten(m.Subject, 420), shorten(m.Preview, 160)

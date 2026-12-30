@@ -16,6 +16,14 @@ import { AccountForm } from "./AccountForm"
 import { accountName, useLocale } from "./locale"
 import "./settings.css"
 
+const glazes = [
+  ["ivory", "象牙白", "Ivory"],
+  ["celadon", "青瓷", "Celadon"],
+  ["mist", "雾蓝", "Mist"],
+  ["rose", "胭脂", "Rose"],
+  ["lilac", "丁香", "Lilac"],
+] as const
+
 type Action = "" | "test" | "save" | "remove"
 export type SettingsActions = {
   busy: Action
@@ -28,6 +36,7 @@ export function Settings({
   close,
   notify,
   notifications,
+  setGlaze,
   setReflow,
 }: {
   session: Session
@@ -35,6 +44,7 @@ export function Settings({
   close: () => void
   notify: (message: string) => void
   notifications: (enabled: boolean) => void
+  setGlaze: (glaze: string) => void
   setReflow: (enabled: boolean) => void
 }) {
   const { settings, state, refresh } = session
@@ -114,8 +124,8 @@ export function Settings({
               {t("从本机移除 ", "Remove ")}
               <strong>{remove.email}</strong>
               {t(
-                " 的账号配置、密码、对话和本机邮件？服务器上的邮件不受影响。",
-                " and its credentials, chats and local mail from this device? Mail on the server will be kept.",
+                " 的账号配置、密码、对话、本机邮件和日程？服务器上的邮件不受影响。",
+                " and its credentials, chats, local mail and calendar events from this device? Mail on the server will be kept.",
               )}
             </p>
             <div className="actions">
@@ -205,6 +215,24 @@ export function Settings({
                   { label: "简体中文", value: "zh" },
                 ]}
               />
+            </div>
+            <div className="choice-setting">
+              <span id="theme-color-label">{t("主题色", "Theme color")}</span>
+              <div className="glazes" role="group" aria-labelledby="theme-color-label">
+                {glazes.map(([key, label, english]) => (
+                  <button
+                    type="button"
+                    key={key}
+                    className={"swatch " + key}
+                    title={t(label, english)}
+                    aria-label={t(label, english)}
+                    aria-pressed={state.prefs.glaze === key}
+                    onClick={() => setGlaze(key)}
+                  >
+                    {state.prefs.glaze === key && <Check size={13} strokeWidth={2.4} />}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="layout-setting">
               <div className="choice-setting">

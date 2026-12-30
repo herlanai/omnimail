@@ -1,31 +1,50 @@
 import { useEffect, useId, useRef, useState } from "react"
-import { Button, Dialog, Field, IconButton, SegmentedControl, Surface, Textarea } from "@openvibekit/ceraui"
+import {
+  Button,
+  Checkbox,
+  Dialog,
+  Field,
+  IconButton,
+  SegmentedControl,
+  Surface,
+  Textarea,
+} from "@openvibekit/ceraui"
 import { Check, ChevronDown, Copy, Mail, PenLine, RefreshCw, Settings2, Sparkles } from "lucide-react"
-import { call, getError, type Message } from "./api"
+import { call, getError, saveSummary, type Message } from "./api"
 import { useLocale } from "./locale"
+import { linkedSummary, SummaryText, type EarlierMail, type Summary, type ShowSource } from "./SummaryLinks"
 
 type Mode = "reply" | "summarize" | "actions"
 
-// The only message field on this path is the original plain text. The reader
+// The only message fields on this path are plain-text bodies. The reader
 // keeps routing, subject, formatted content and attachments on the device.
-export async function readerText(
+export async function readerTask(
   body: string,
   mode: Mode | "translateText",
   instruction: string,
   english: boolean,
+  earlier?: string[],
 ) {
-  const input = { body, mode, instruction: instruction.trim(), english }
+  const input = { body, mode, instruction: instruction.trim(), english, earlier }
   if (!body.trim()) throw new Error(english ? "This message has no plain text." : "这封邮件没有纯文本正文。")
   const encoder = new TextEncoder()
   if (encoder.encode(input.instruction).length > 10_000)
     throw new Error(english ? "Shorten your reply instructions." : "回复要求过长，请精简后重试。")
-  if (encoder.encode(JSON.stringify(input)).length > 50 * 1024)
+  if (encoder.encode(JSON.stringify(input)).length > 50 * 1024) {
+    if (earlier?.length)
+      throw new Error(
+        english
+          ? "These messages are too long together. Select fewer messages."
+          : "所选邮件合计过长，请减少勾选的邮件。",
+      )
     throw new Error(
       english
         ? "This message is too long. Copy a shorter passage to the editor to use AI writing."
         : "内容过长，请复制较短的段落到写信窗口使用 AI 写作。",
     )
-  const text = (body + "\n" + input.instruction)
+  }
+  const text = [body, input.instruction, ...(earlier ?? [])]
+    .join("\n")
     .replace(/%([a-f\d]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/&colon;|&#(?:0*58|x0*3a);/gi, ":")
   if (/data\s*:\s*(?:[a-z0-9.+_-]+\s*\/|[,;])/i.test(text))
@@ -37,26 +56,7 @@ export async function readerText(
   const result = await call("mail.writing", input)
   if (!result.body.trim())
     throw new Error(english ? "The model returned no text. Try again." : "模型没有返回内容，请重试。")
-  return result.body.trim()
-}
-
-// Keep recent results in this window, separate from the source used by
-// replies, forwarding, exports and subsequent model requests.
-type Summary = Pick<Message, "id" | "date"> & { email: string; text: string }
-
-export function useReaderSummaries(email = "") {
-  const [recent, setRecent] = useState<Summary[]>([])
-  return {
-    get({ id, date }: Message) {
-      return recent.find((s) => s.email === email && s.id === id && s.date === date)?.text
-    },
-    save({ id, date }: Message, text: string) {
-      setRecent((list) => [
-        { email, id, date, text },
-        ...list.filter((s) => s.email !== email || s.id !== id).slice(0, 49),
-      ])
-    },
-  }
+  return { ...result, body: result.body.trim() }
 }
 
 function CopyResult({
@@ -97,7 +97,17 @@ function CopyResult({
   )
 }
 
-export function ReaderSummary({ text, reveal }: { text: string; reveal: boolean }) {
+export function ReaderSummary({
+  summary,
+  reveal,
+  onSource,
+  disabled,
+}: {
+  summary: Summary
+  reveal: boolean
+  onSource: ShowSource
+  disabled: boolean
+}) {
   const { t } = useLocale()
   const id = useId()
   const card = useRef<HTMLDivElement>(null)
@@ -125,7 +135,8 @@ export function ReaderSummary({ text, reveal }: { text: string; reveal: boolean 
           <Sparkles size={16} />
           {title}
         </strong>
-        <CopyResult text={text} onError={setError} />
+        {summary.count > 1 && <small>{t(`${summary.count} 封邮件`, `${summary.count} messages`)}</small>}
+        <CopyResult text={summary.text} onError={setError} />
         <IconButton
           variant="ghost"
           size="sm"
@@ -139,7 +150,7 @@ export function ReaderSummary({ text, reveal }: { text: string; reveal: boolean 
         </IconButton>
       </div>
       <p hidden={!expanded} id={id} dir="auto">
-        {text}
+        <SummaryText summary={summary} onSource={onSource} disabled={disabled} />
       </p>
       {error && <p role="alert">{error}</p>}
     </Surface>
@@ -148,10 +159,11 @@ export function ReaderSummary({ text, reveal }: { text: string; reveal: boolean 
 
 type Props = {
   subject: string
-  body: string
+  message: Message
   model: string
-  summary?: string
-  onSummary: (text: string) => void
+  onSummary: (summary: Summary) => void
+  onSource: ShowSource
+  query: { email: string; folder: string; id: string }
   composeReply?: (text: string) => void
   configure: () => void
   close: () => void
@@ -159,10 +171,11 @@ type Props = {
 
 export function ReaderAI({
   subject,
-  body,
+  message,
   model,
-  summary,
   onSummary,
+  onSource,
+  query,
   composeReply,
   configure,
   close,
@@ -171,7 +184,12 @@ export function ReaderAI({
   const [mode, setMode] = useState<Mode>(composeReply ? "reply" : "summarize")
   const [notes, setNotes] = useState("")
   const [results, setResults] = useState<{ reply?: string; actions?: string }>({})
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<"generating" | "saving">()
+  const busy = !!pending
+  const saving = pending === "saving"
+  const [unsaved, setUnsaved] = useState<Summary>()
+  const retrySave = mode === "summarize" && !!unsaved
+  const summary = unsaved ?? message.aiSummary
   const active = useRef(true)
   useEffect(() => {
     active.current = true
@@ -181,7 +199,32 @@ export function ReaderAI({
   }, [])
   const [error, setError] = useState("")
   const modes: Mode[] = composeReply ? ["reply", "summarize", "actions"] : ["summarize", "actions"]
-  const result = mode === "summarize" ? summary : results[mode]
+  const result = mode === "summarize" ? summary?.text : results[mode]
+  const [earlier, setEarlier] = useState<EarlierMail[]>()
+  const [sourceError, setSourceError] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const { body, date } = message
+  const { email, folder, id } = query
+  const hasParents = !!message.parentIds?.length
+  useEffect(() => {
+    if (!model || mode !== "summarize" || !hasParents || earlier) return
+    let current = true
+    call("mail.summarySources", { email, folder, id }).then(
+      ({ messages }) => {
+        if (current) setEarlier(messages ?? [])
+      },
+      () => {
+        if (current) {
+          setEarlier([])
+          setSourceError(true)
+        }
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [model, mode, email, folder, id, hasParents, earlier])
+  const included = mode === "summarize" ? (earlier ?? []).filter((m) => selected.includes(m.id)) : []
   const replying = mode === "reply"
   const labels = {
     reply: t("回复", "Reply"),
@@ -194,20 +237,45 @@ export function ReaderAI({
     actions: t("提取行动项", "Find action items"),
   }
 
+  async function persist(next: Summary) {
+    setPending("saving")
+    try {
+      await saveSummary({ ...query, date }, next)
+    } catch (e) {
+      setUnsaved(next)
+      setError(getError(e))
+      return
+    }
+    if (active.current) onSummary(next)
+  }
+
   async function generate() {
     if (busy || !model) return
-    setBusy(true)
     setError("")
     try {
-      const answer = await readerText(body, mode, replying ? notes : "", en)
+      if (retrySave) {
+        await persist(unsaved)
+        return
+      }
+      setPending("generating")
+      const answer = await readerTask(
+        body,
+        mode,
+        replying ? notes : "",
+        en,
+        included.length ? included.map((m) => m.body) : undefined,
+      )
       // A dismissed dialog must not close its replacement or scroll another email.
       if (!active.current) return
-      if (mode === "summarize") return onSummary(answer)
-      setResults((previous) => ({ ...previous, [mode]: answer }))
+      if (mode === "summarize") {
+        await persist(linkedSummary(answer, body, included, earlier ?? []))
+        return
+      }
+      setResults((previous) => ({ ...previous, [mode]: answer.body }))
     } catch (e) {
       setError(getError(e))
     } finally {
-      setBusy(false)
+      setPending(undefined)
     }
   }
 
@@ -222,7 +290,7 @@ export function ReaderAI({
       }
       closeLabel={t("关闭", "Close")}
       onOpenChange={(open) => {
-        if (!open) close()
+        if (!open && !saving) close()
       }}
       className="reader-ai-dialog"
     >
@@ -283,6 +351,43 @@ export function ReaderAI({
               />
             </Field>
           )}
+          {mode === "summarize" && !retrySave && sourceError && (
+            <p role="status">
+              {t(
+                "无法加载往来邮件，仍可总结当前邮件。",
+                "Earlier messages are unavailable. You can still summarize this message.",
+              )}
+            </p>
+          )}
+          {mode === "summarize" && !retrySave && !!earlier?.length && (
+            <fieldset className="summary-sources">
+              <legend>{t("同时概括以下往来邮件（可选）", "Include earlier messages (optional)")}</legend>
+              <div>
+                {earlier.map((m) => (
+                  <label key={m.id}>
+                    <Checkbox
+                      size="sm"
+                      checked={selected.includes(m.id)}
+                      disabled={busy}
+                      onCheckedChange={(checked) =>
+                        setSelected((list) => (checked ? [...list, m.id] : list.filter((id) => id !== m.id)))
+                      }
+                    />
+                    <span>
+                      <bdi>{m.subject || t("无主题", "No subject")}</bdi>
+                      <small>
+                        <bdi>{m.from}</bdi> ·{" "}
+                        {new Date(m.date).toLocaleString(en ? "en" : "zh-CN", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           {result && (
             <Surface
               className="reader-ai-result"
@@ -295,23 +400,46 @@ export function ReaderAI({
                 <CopyResult key={mode} text={result} disabled={busy} onError={setError} />
               </div>
               <div className="reader-ai-text" tabIndex={0}>
-                {result}
+                {mode === "summarize" && summary ? (
+                  <SummaryText summary={summary} onSource={onSource} disabled={busy || retrySave} />
+                ) : (
+                  result
+                )}
               </div>
             </Surface>
           )}
-          <p className="reader-ai-note">
-            {replying
-              ? t(
-                  "生成时，仅将纯文本正文和回复要求提交给 ",
-                  "When you generate, only the plain-text body and your instructions go to ",
-                )
-              : t("生成时，仅将纯文本正文提交给 ", "When you generate, only the plain-text body goes to ")}
-            <strong>{model}</strong>
-            {replying ? t("。不会自动发送邮件。", ". No email is sent automatically.") : t("。", ".")}
-          </p>
+          {retrySave ? (
+            <p className="reader-ai-note">
+              {t(
+                "摘要尚未保存。重试保存不会再次调用模型。",
+                "Summary not saved. Retrying won't call the model again.",
+              )}
+            </p>
+          ) : (
+            <p className="reader-ai-note">
+              {replying
+                ? t(
+                    "生成时，仅将纯文本正文和回复要求提交给 ",
+                    "When you generate, only the plain-text body and your instructions go to ",
+                  )
+                : included.length
+                  ? t(
+                      `生成时，仅将当前邮件和所选邮件（共 ${included.length + 1} 封）的纯文本正文提交给 `,
+                      `Only the plain-text bodies of these ${included.length + 1} messages go to `,
+                    )
+                  : t(
+                      "生成时，仅将当前邮件的纯文本正文提交给 ",
+                      "When you generate, only this message’s plain-text body goes to ",
+                    )}
+              <strong>{model}</strong>
+              {replying ? t("。不会自动发送邮件。", ". No email is sent automatically.") : t("。", ".")}
+            </p>
+          )}
           {error && <p role="alert">{error}</p>}
           <div className="actions">
-            <Button onClick={close}>{result ? t("完成", "Done") : t("取消", "Cancel")}</Button>
+            <Button onClick={close} disabled={saving}>
+              {result && !retrySave ? t("完成", "Done") : t("取消", "Cancel")}
+            </Button>
             <Button
               variant={replying && result ? undefined : "primary"}
               loading={busy}
@@ -319,7 +447,15 @@ export function ReaderAI({
               onClick={generate}
             >
               {result ? <RefreshCw size={15} /> : <Sparkles size={15} />}
-              {busy ? t("生成中", "Working…") : result ? t("重新生成", "Regenerate") : generateLabel[mode]}
+              {saving
+                ? t("保存中", "Saving…")
+                : busy
+                  ? t("生成中", "Working…")
+                  : retrySave
+                    ? t("重试保存", "Retry save")
+                    : result
+                      ? t("重新生成", "Regenerate")
+                      : generateLabel[mode]}
             </Button>
             {replying && result && composeReply && (
               <Button variant="primary" disabled={busy} onClick={() => composeReply(result)}>

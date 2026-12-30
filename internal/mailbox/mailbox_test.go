@@ -51,11 +51,11 @@ func TestPlainBody(t *testing.T) {
 		"--part\r\nContent-Type: text/plain\r\nContent-Disposition: attachment\r\n\r\nattachment\r\n" +
 		"--part\r\nContent-Type: text/html\r\n\r\n<p>hello</p>\r\n" +
 		"--part\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n你好，世界\r\n--part--\r\n"
-	if got := plainBody([]byte(raw)); got != "你好，世界" {
+	if got := parsePreview([]byte(raw)).Body; got != "你好，世界" {
 		t.Fatal(got)
 	}
 	rich := "Content-Type: text/html; charset=utf-8\r\n\r\n<head><style>body{}</style></head><p>A &amp; B<br>你好</p><script>ignored</script><img src='https://example.com'>"
-	if got := plainBody([]byte(rich)); got != "A & B\n你好" {
+	if got := parsePreview([]byte(rich)).Body; got != "A & B\n你好" {
 		t.Fatal(got)
 	}
 }

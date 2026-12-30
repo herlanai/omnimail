@@ -159,11 +159,16 @@ export function MoveMailDialog({
                   ))}
                 {folders
                   .filter((f) => isInboxView(f.key) && f.key !== source)
-                  .map((f) => (
-                    <option key={f.key} value={f.key}>
-                      {t(f.label, f.english)}
-                    </option>
-                  ))}
+                  .map(({ key }) => {
+                    const name = folderName(account, key, en)
+                    return (
+                      name && (
+                        <option key={key} value={key}>
+                          {name}
+                        </option>
+                      )
+                    )
+                  })}
               </select>
               <ChevronDown size={15} />
             </span>
@@ -177,6 +182,14 @@ export function MoveMailDialog({
             <FolderPlus size={17} />
           </IconButton>
         </div>
+        {account.gmailCategories && (
+          <small>
+            {t(
+              "移动只在 OmniMail 中生效，不会更改 Gmail 分类。",
+              "Moving messages here won’t change their categories in Gmail.",
+            )}
+          </small>
+        )}
         <div className="move-by">
           <span>{t("移动范围", "Messages to move")}</span>
           <RadioGroup

@@ -8,7 +8,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 )
 
-func TestMarkInboxReadBatches(t *testing.T) {
+func TestMarkFolderReadBatches(t *testing.T) {
 	ctx := t.Context()
 	type request struct {
 		set                 string
@@ -33,7 +33,7 @@ func TestMarkInboxReadBatches(t *testing.T) {
 			ids = append(ids, row.ID)
 		}
 	}
-	seen, err := MarkInboxRead(ctx, a, ids)
+	seen, err := MarkFolderRead(ctx, a, "inbox", ids)
 	if err != nil || len(seen) != len(ids) || len(calls) != 4 {
 		t.Fatalf("confirmed %d messages in %d FETCH requests: %v", len(seen), len(calls), err)
 	}
@@ -47,7 +47,7 @@ func TestMarkInboxReadBatches(t *testing.T) {
 	}
 }
 
-func TestMarkInboxReadRejectsStaleIdentities(t *testing.T) {
+func TestMarkFolderReadRejectsStaleIdentities(t *testing.T) {
 	ctx := t.Context()
 	a, user, _ := testServer(t, true)
 	seedMessage(t, user, "INBOX", "already", imap.FlagSeen)
@@ -59,12 +59,34 @@ func TestMarkInboxReadRejectsStaleIdentities(t *testing.T) {
 		t.Fatal("seeding message IDs", err)
 	}
 	stale := "imap-3-" + strings.Repeat("0", 32)
-	seen, err := MarkInboxRead(ctx, a, []string{rows[3].ID, rows[2].ID, stale})
+	seen, err := MarkFolderRead(ctx, a, "inbox", []string{rows[3].ID, rows[2].ID, stale})
 	if err == nil || len(seen) != 2 || !seen[rows[3].ID] || !seen[rows[2].ID] {
 		t.Fatalf("unexpected partial result %v: %v", seen, err)
 	}
 	rows, err = List(ctx, a, "inbox", 10)
 	if err != nil || len(rows) != 4 || !rows[0].Unread || !rows[1].Unread || rows[2].Unread || rows[3].Unread {
 		t.Fatalf("modified an unverified message: %+v, %v", rows, err)
+	}
+}
+
+func TestMarkFolderReadChecksSourceAndStarredMembership(t *testing.T) {
+	ctx := t.Context()
+	a, user, _ := testServer(t, true)
+	seedMessage(t, user, "INBOX", "same", imap.FlagFlagged)
+	seedMessage(t, user, "垃圾邮件", "same")
+	inbox := onlyMessage(t, a, "inbox").ID
+	junk := onlyMessage(t, a, "junk").ID
+	star := onlyMessage(t, a, "starred").ID
+	if ids, err := MarkFolderRead(ctx, a, "junk", []string{inbox}); err == nil || len(ids) != 0 || !onlyMessage(t, a, "junk").Unread {
+		t.Fatal("accepted an INBOX ID in another mailbox with the same UID and Message-ID")
+	}
+	if ids, err := MarkFolderRead(ctx, a, "junk", []string{junk}); err != nil || !ids[junk] || onlyMessage(t, a, "junk").Unread {
+		t.Fatalf("failed to mark junk: %v", err)
+	}
+	if err := Action(ctx, a, "inbox", inbox, "unstar"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := MarkFolderRead(ctx, a, "starred", []string{star}); err == nil || len(ids) != 0 || !onlyMessage(t, a, "inbox").Unread {
+		t.Fatal("marked a message no longer in the Starred search")
 	}
 }

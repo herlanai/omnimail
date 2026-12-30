@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/mail"
 	"slices"
@@ -50,22 +49,6 @@ func (s *Service) Send(ctx context.Context, r WriteInput) Receipt {
 	return runSend(ctx, r.Confirm, func(ctx context.Context) Receipt {
 		return s.writeLetter(ctx, r, true)
 	})
-}
-
-func (s *Service) uploaded(ctx context.Context, key string) *Letter {
-	t := &s.transfers
-	t.Lock()
-	defer t.Unlock()
-	f := t.items[key]
-	if ctx.Err() != nil || f == nil || f.download || time.Now().After(f.expires) {
-		return nil
-	}
-	delete(t.items, key)
-	var l Letter
-	if json.Unmarshal(f.body.Bytes(), &l) != nil {
-		return nil
-	}
-	return &l
 }
 
 // Validate checks the local constraints without consulting the keychain or mail server.
@@ -116,7 +99,7 @@ func (s *Service) writeLetterWith(ctx context.Context, r WriteInput, send bool, 
 func (s *Service) writeWith(ctx context.Context, r WriteInput, send bool, submit smtpSubmit, cleanup func(context.Context, mailbox.Account, string) error) Receipt {
 	l := r.Letter
 	if r.Upload != "" {
-		l = s.uploaded(ctx, r.Upload)
+		l = uploaded[Letter](ctx, s, r.Upload)
 	} else if l != nil {
 		snapshot := *l
 		snapshot.Attachments = slices.Clone(l.Attachments)

@@ -31,14 +31,15 @@ type checkpoint struct {
 }
 
 type inboxSync struct {
-	source         string
-	pop            bool
-	popIDs         []string
-	downloaded     []string
-	cursor         mailbox.InboxCursor
-	candidates     []mailbox.Message
-	changed, stale bool
-	update         MailUpdate
+	source          string
+	pop             bool
+	popIDs          []string
+	downloaded      []string
+	cursor          mailbox.InboxCursor
+	candidates      []mailbox.Message
+	changed, stale  bool
+	categoryWarning string
+	update          MailUpdate
 }
 
 func newSync(d store, email string) *inboxSync {

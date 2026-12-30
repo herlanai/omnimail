@@ -321,6 +321,13 @@ export function AccountForm({
                   "New mail downloads automatically in the background or when you open or refresh Inbox. POP3 mail and drafts stay on this device.",
                 )}
                 {gmail && t("请先在 Gmail 设置中启用 POP。", " Enable POP in Gmail first.")}
+                {/^pop\.(?:gmail|googlemail)\.com$/i.test(host.trim()) &&
+                  incoming.port === "995" &&
+                  !incoming.startTLS &&
+                  t(
+                    "分类同步使用同一应用专用密码，通过只读 IMAP 查询 Gmail。",
+                    " Category sync uses the same app password for read-only IMAP access to Gmail.",
+                  )}
               </span>
             </div>
           )}

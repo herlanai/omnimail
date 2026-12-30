@@ -2,6 +2,7 @@
 // subjects, contact names and user turns must keep their original text.
 const sentCopy = "SMTP 服务器已接受邮件，未能确认已发送副本。请勿重复发送"
 const localRecord = "邮箱操作已完成，但本地记录保存失败，请勿重复提交"
+export const gmailCategoryWarning = "Gmail 分类暂时无法同步，已保留上次分类"
 
 const messages = new Map(
   Object.entries({
@@ -10,8 +11,17 @@ const messages = new Map(
       "Your server cannot safely move this message. The original was kept.",
     "未能确认邮件移动结果，请刷新文件夹后核对":
       "The move could not be confirmed. Refresh your folders to check.",
+    "服务器不支持安全彻底删除，邮件已保留":
+      "Your server doesn’t support safe permanent deletion. Your messages were kept.",
+    "未能确认邮件删除结果，请刷新文件夹后核对":
+      "Deletion could not be confirmed. Refresh your folders to check.",
     当前文件夹不支持此操作: "This action is unavailable for this folder.",
     "操作已取消，请刷新后重试": "Action canceled. Refresh and try again.",
+    "请检查日程标题、地点和备注的长度或格式": "Check the event title, location and notes.",
+    请检查日程日期和起止时间: "Check the dates and times of this event.",
+    "这封邮件已加入日程，请刷新后查看": "This message is already on your calendar. Refresh to see it.",
+    "日程已删除或不属于当前邮箱，请刷新后重试":
+      "This event was deleted or belongs to another account. Refresh and try again.",
     "无法打开独立阅读窗口，请重试": "Couldn’t open a separate reader. Try again.",
     此链接无效或不受支持: "This link is invalid or unsupported.",
     "无法打开链接，请检查默认浏览器": "Couldn’t open the link. Check your default browser.",
@@ -28,6 +38,7 @@ const messages = new Map(
     无效的邮箱配置: "Invalid account settings.",
     "无法写入本地数据，请检查磁盘空间与文件权限":
       "Couldn’t save locally. Check disk space and file permissions.",
+    邮件摘要无效: "Invalid email summary.",
     "无法访问系统钥匙串，请检查授权": "Can’t access Keychain. Check your permissions.",
     未知釉色: "Unknown glaze color.",
     "邮件传输已中断，请重新打开邮件或重试": "Transfer interrupted. Reopen the message or try again.",
@@ -73,6 +84,7 @@ const messages = new Map(
     "无法读取此邮箱的本机缓存，请检查磁盘空间与文件权限":
       "Can’t open this account’s mail cache. Check disk space and file permissions.",
     "POP3 收取失败，正在显示本机邮件": "Couldn’t refresh POP3. Showing local mail.",
+    [gmailCategoryWarning]: "Couldn’t sync Gmail categories. Your previous categories are still available.",
     "无法读取本机邮件，请刷新收件箱或在原邮箱查看":
       "Can’t open this local message. Refresh the Inbox or check webmail.",
     "邮件过大，请在原邮箱查看完整正文和附件":

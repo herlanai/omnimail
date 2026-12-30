@@ -1,7 +1,7 @@
 .folder-slot {
   position: relative;
 }
-.folder-row[data-menu-open]:not(:has([aria-current])) .nav-row {
+.folder-slot[data-menu-open]:not(:has([aria-current])) .nav-row {
   background: var(--ce-recess);
 }
 .folder-row .nav-row[draggable="true"] {
@@ -50,12 +50,57 @@ nav:has([data-dragging]) .folder-options {
     opacity: 0;
     pointer-events: none;
   }
-  .folder-row:not(:hover, :focus-within) .nav-row {
+  .folder-row:not(:hover, :focus-within) .nav-row:not(:has(.count)) {
     padding-right: 14px;
   }
-  .folder-row:is(:hover, :focus-within) .count {
-    display: none;
-  }
+}
+.count[data-kind="unread"]:not([aria-disabled]) {
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-drag: none;
+}
+.count[data-kind="unread"]:active {
+  cursor: grabbing;
+}
+.count[data-pulled] {
+  opacity: 0.24;
+}
+.unread-drag {
+  position: fixed;
+  z-index: 20;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.unread-token,
+.unread-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ce-ink);
+  background: var(--ce-key);
+  box-shadow: var(--ce-small);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 580;
+  white-space: nowrap;
+}
+.unread-token {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 8px;
+  transform: translate(-50%, -50%);
+  font-variant-numeric: tabular-nums;
+}
+.unread-hint {
+  position: fixed;
+  transform: translateX(-50%);
+  gap: 6px;
+  padding: 7px 12px;
+}
+.unread-drag[data-ready="true"] .unread-hint {
+  background: var(--ce-ink);
+  color: var(--ce-well);
 }
 .ce-modal.folder-dialog {
   width: min(450px, 94vw);

@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/herlanai/omnimail/internal/mailbox"
 )
@@ -20,21 +19,21 @@ type ReadFolderResult struct {
 }
 
 func (s *Service) ReadFolder(ctx context.Context, r ReadFolderInput) ReadFolderResult {
-	return s.readFolderWith(ctx, r, mailbox.MarkInboxRead)
+	return s.readFolderWith(ctx, r, mailbox.MarkFolderRead)
 }
 
 // Select from the complete synced index, independent of list pages and search.
 func (d store) unreadFolderIDs(email, folder string, only map[string]bool) map[string]bool {
 	ids := make(map[string]bool)
 	for _, m := range d.Messages[email] {
-		if m.Folder == "inbox" && m.Unread && d.Categories[email][m.ID] == folder && (only == nil || only[m.ID]) {
+		if m.Unread && (only == nil || only[m.ID]) && d.inView(email, folder, m) {
 			ids[m.ID] = true
 		}
 	}
 	return ids
 }
 
-func (s *Service) readFolderWith(ctx context.Context, r ReadFolderInput, mark func(context.Context, mailbox.Account, []string) (map[string]bool, error)) ReadFolderResult {
+func (s *Service) readFolderWith(ctx context.Context, r ReadFolderInput, mark func(context.Context, mailbox.Account, string, []string) (map[string]bool, error)) ReadFolderResult {
 	if ctx.Err() != nil {
 		return ReadFolderResult{Error: actionCanceled}
 	}
@@ -43,7 +42,9 @@ func (s *Service) readFolderWith(ctx context.Context, r ReadFolderInput, mark fu
 	if !ok {
 		return ReadFolderResult{Error: missingAccount}
 	}
-	if !strings.HasPrefix(r.Folder, "custom-") || d.folderIndex(a.Email, r.Folder) < 0 {
+	// The Drafts badge counts all drafts, not unread messages.
+	source := d.sourceFolder(a.Email, r.Folder)
+	if source == "" || source == "drafts" {
 		return ReadFolderResult{Error: invalidAction}
 	}
 	if d.cacheFailed[a.Email] {
@@ -69,7 +70,7 @@ func (s *Service) readFolderWith(ctx context.Context, r ReadFolderInput, mark fu
 	if !sameAccount(d, now, a.Email) {
 		return ReadFolderResult{Error: missingAccount}
 	}
-	if now.folderIndex(a.Email, r.Folder) < 0 {
+	if now.sourceFolder(a.Email, r.Folder) != source {
 		return ReadFolderResult{Error: invalidAction}
 	}
 	if ctx.Err() != nil {
@@ -85,7 +86,7 @@ func (s *Service) readFolderWith(ctx context.Context, r ReadFolderInput, mark fu
 		if err != nil {
 			return ReadFolderResult{Error: err.Error()}
 		}
-		confirmed, err := mark(ctx, server, slices.Collect(maps.Keys(ids)))
+		confirmed, err := mark(ctx, server, source, slices.Collect(maps.Keys(ids)))
 		if err != nil {
 			result.Error = err.Error()
 		}
@@ -104,11 +105,11 @@ func (s *Service) readFolderWith(ctx context.Context, r ReadFolderInput, mark fu
 			return ReadFolderResult{Error: missingAccount}
 		}
 	}
-	// Merge only the acknowledged flag on the current physical rows. Local
-	// filing and star changes may have happened during the IMAP round trip.
+	// Local Starred can span several folders. IMAP IDs belong to a single
+	// source even if local filing changed during the round trip.
 	put := make([]mailbox.Message, 0, len(ids))
 	for _, m := range now.Messages[a.Email] {
-		if m.Folder == "inbox" && m.Unread && ids[m.ID] {
+		if m.Unread && ids[m.ID] && (local || m.Folder == source) {
 			m.Unread, m.Full = false, false
 			put = append(put, m)
 		}

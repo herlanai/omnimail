@@ -1,11 +1,11 @@
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
 import type { Services } from "../src/services.gen"
 
 const email = "reader@demo.invalid"
 const folder = "inbox"
 const first = { email, folder, id: "imap-1", action: "read" }
 
-async function openInbox(page: Page, { failBody = false, withFolders = false } = {}) {
+async function openInbox(page: Page, { failBody = false, withFolders = false, failFolderOnce = false } = {}) {
   const messages = ["设计评审", "周五会议"].map((subject, index) => ({
     id: "imap-" + (index + 1),
     folder,
@@ -19,7 +19,13 @@ async function openInbox(page: Page, { failBody = false, withFolders = false } =
     preview: subject + "摘要",
   }))
   if (withFolders) {
-    for (const [folder, count] of Object.entries({ inbox: 50, subscriptions: 24, promotions: 1 })) {
+    for (const [folder, count] of Object.entries({
+      inbox: 50,
+      subscriptions: 24,
+      promotions: 1,
+      junk: 2,
+      "custom-notes": 3,
+    })) {
       for (let i = 1; i <= count; i++) {
         messages.push({ ...messages[0], folder, id: folder + i, subject: "设计周刊 · " + i })
       }
@@ -27,6 +33,7 @@ async function openInbox(page: Page, { failBody = false, withFolders = false } =
   }
   const unread = (name: string) => messages.filter((m) => m.folder === name && m.unread).length
   const actions: Services["mail.action"]["input"][] = []
+  const folderReads: Services["mail.readFolder"]["input"][] = []
   const pending = new Map<string, Route>()
   const reads: string[] = []
   let syncs = 0
@@ -43,8 +50,15 @@ async function openInbox(page: Page, { failBody = false, withFolders = false } =
             local: false,
             unread: unread("inbox"),
             drafts: withFolders ? 3 : 0,
+            folders: withFolders
+              ? [{ id: "custom-notes", name: "笔记", unread: unread("custom-notes"), after: "inbox" }]
+              : [],
             unreadByFolder: withFolders
-              ? { subscriptions: unread("subscriptions"), promotions: unread("promotions") || undefined }
+              ? {
+                  subscriptions: unread("subscriptions"),
+                  promotions: unread("promotions"),
+                  junk: unread("junk"),
+                }
               : undefined,
             server: { email, protocol: "imap", host: "imap.demo.invalid", port: 993 },
           },
@@ -58,6 +72,14 @@ async function openInbox(page: Page, { failBody = false, withFolders = false } =
     if (method === "mail.list") {
       if (!params.cached) syncs++
       return respond({ messages: messages.filter((m) => m.folder === params.folder), error: "" })
+    }
+    if (method === "mail.readFolder") {
+      folderReads.push(params)
+      if (failFolderOnce && folderReads.length === 1)
+        return respond({ count: 0, error: "无法更新邮件状态，请刷新列表后重试" })
+      const count = unread(params.folder)
+      for (const m of messages) if (m.folder === params.folder) m.unread = false
+      return respond({ count, error: "" })
     }
     const message = messages.find((m) => m.id === params.id)!
     if (method === "mail.read") {
@@ -104,8 +126,102 @@ async function openInbox(page: Page, { failBody = false, withFolders = false } =
   await expect(page.locator(".mail-row.unread")).toHaveCount(unread("inbox"))
   expect(reads).toEqual([])
   expect(actions).toEqual([])
-  return { rows, count, actions, acknowledge, refresh, inbox }
+  return { rows, count, actions, acknowledge, refresh, inbox, folderReads }
 }
+
+async function dragCount(badge: Locator, gesture: "release" | "back" | "escape" | "short" = "release") {
+  const page = badge.page()
+  await badge.hover()
+  const box = (await badge.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.down()
+  await page.mouse.move(x + (gesture === "short" ? 14 : 96), y, { steps: 8 })
+  const hint = page.locator(".unread-hint")
+  if ((await badge.getAttribute("data-kind")) === "drafts") await expect(hint).toHaveCount(0)
+  else await expect(hint).toHaveText(gesture === "short" ? "继续拖动" : "松开全部标为已读")
+  if (gesture === "back") await page.mouse.move(x, y, { steps: 6 })
+  if (gesture === "escape") await page.keyboard.press("Escape")
+  await page.mouse.up()
+  await expect(hint).toHaveCount(0)
+}
+
+test("dragging an unread badge marks only its folder and keeps the current view", async ({ page }) => {
+  const { rows, count, inbox, folderReads, actions, refresh } = await openInbox(page, { withFolders: true })
+  const nav = page.getByRole("navigation")
+  const subscriptions = nav.getByRole("button", { name: /^订阅/ }).locator(".count")
+  await dragCount(subscriptions)
+  await expect(subscriptions).toHaveCount(0)
+  await expect(inbox).toHaveAttribute("aria-current", "page")
+  await expect(count).toHaveText("52")
+  await dragCount(count)
+  await expect(count).toHaveCount(0)
+  await expect(page.locator(".mail-row.unread")).toHaveCount(0)
+  await refresh()
+  await expect(rows).toHaveCount(52)
+  await expect(page.locator(".mail-row.unread")).toHaveCount(0)
+  await expect(nav.getByRole("button", { name: /^广告邮件/ }).locator(".count")).toHaveText("1")
+  expect(folderReads).toEqual([
+    { email, folder: "subscriptions" },
+    { email, folder },
+  ])
+  expect(actions).toEqual([])
+})
+
+test("dragging the count leaves a custom folder in place and built-in folders support the keyboard", async ({
+  page,
+}) => {
+  const { folderReads, rows } = await openInbox(page, { withFolders: true })
+  const nav = page.getByRole("navigation")
+  const notes = nav.getByRole("button", { name: /^笔记/ })
+  const junk = nav.getByRole("button", { name: /^垃圾邮件/ })
+  await junk.click()
+  await expect(rows).toHaveCount(2)
+  await dragCount(notes.locator(".count"))
+  await expect(notes.locator(".count")).toHaveCount(0)
+  await expect(nav.locator(".nav-row").nth(1)).toContainText("笔记")
+  await expect(junk).toHaveAttribute("aria-current", "page")
+  await junk.press("Shift+F10")
+  await expect(page.getByRole("menuitem", { name: /批量删除邮件/ })).toBeEnabled()
+  await page.getByRole("menuitem", { name: "全部标为已读" }).press("Enter")
+  await expect(junk.locator(".count")).toHaveCount(0)
+  await expect(page.locator(".mail-row.unread")).toHaveCount(0)
+  expect(folderReads).toEqual([
+    { email, folder: "custom-notes" },
+    { email, folder: "junk" },
+  ])
+})
+
+test("clicks, canceled drags and draft badges never mark a folder as read", async ({ page }) => {
+  const { count, inbox, folderReads } = await openInbox(page, { withFolders: true })
+  const nav = page.getByRole("navigation")
+  const subscriptions = nav.getByRole("button", { name: /^订阅/ })
+  await dragCount(count, "short")
+  await dragCount(subscriptions.locator(".count"), "back")
+  await dragCount(subscriptions.locator(".count"), "escape")
+  await expect(inbox).toHaveAttribute("aria-current", "page")
+  await dragCount(nav.getByRole("button", { name: /^草稿箱/ }).locator(".count"))
+  await subscriptions.locator(".count").click()
+  await expect(subscriptions).toHaveAttribute("aria-current", "page")
+  await expect(subscriptions.locator(".count")).toHaveText("24")
+  await expect(count).toHaveText("52")
+  expect(folderReads).toEqual([])
+})
+
+test("an unsuccessful folder read leaves the unread badge draggable for retry", async ({ page }) => {
+  const { count, folderReads } = await openInbox(page, { failFolderOnce: true })
+  await dragCount(count)
+  await expect(page.getByRole("alert")).toContainText("无法更新邮件状态")
+  await expect(count).toHaveText("2")
+  await expect(page.locator(".mail-row.unread")).toHaveCount(2)
+  await dragCount(count)
+  await expect(count).toHaveCount(0)
+  await expect(page.locator(".mail-row.unread")).toHaveCount(0)
+  expect(folderReads).toEqual([
+    { email, folder },
+    { email, folder },
+  ])
+})
 
 test("sidebar counts update only the opened folder and restore a failed read", async ({ page }, info) => {
   const { rows, count, acknowledge, refresh } = await openInbox(page, { withFolders: true })

@@ -4,11 +4,12 @@ go 1.26.6
 
 require (
 	github.com/ebitengine/purego v0.11.1
+	github.com/emersion/go-imap v1.2.1
 	github.com/emersion/go-imap/v2 v2.0.0-beta.7
 	github.com/emersion/go-message v0.18.2
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0
-	github.com/herlanai/omnigo v0.1.20
+	github.com/herlanai/omnigo v0.2.0
 	github.com/herlanai/omnix v0.1.8
 	github.com/zalando/go-keyring v0.2.6
 	golang.org/x/image v0.47.0

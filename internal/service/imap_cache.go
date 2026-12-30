@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/herlanai/omnimail/internal/mailbox"
@@ -66,6 +67,18 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 	if err != nil {
 		return err
 	}
+	var matches map[string]mailbox.GmailMatch
+	if source == "inbox" && server.SupportsGmailCategories() {
+		// Retained custom-folder UIDs can be years older than the current
+		// window. Local filing already takes priority for those messages.
+		window := fresh[:min(limit, len(fresh))]
+		if len(retained) > 0 {
+			window = slices.DeleteFunc(slices.Clone(window), func(m mailbox.Message) bool {
+				return retained[m.ID]
+			})
+		}
+		matches = s.gmailMatches(ctx, server, sync, window, nil)
+	}
 	s.write.Lock()
 	defer s.write.Unlock()
 	now := s.read()
@@ -87,11 +100,15 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 		if m.Folder != source || m.ID == "" {
 			return errors.New(staleMessage)
 		}
-		if old, ok := known[m.ID]; ok {
+		old, ok := known[m.ID]
+		m.GmailCategory = old.GmailCategory
+		setGmailMatch(&m, matches[m.ID])
+		if ok {
 			delete(known, m.ID)
 			// An IMAP UID's contents are immutable. Avoid rewriting an
 			// unchanged envelope and retain any body fetched on demand.
-			if !m.Full && m.Starred == old.Starred && m.Unread == old.Unread {
+			if !m.Full && m.Starred == old.Starred && m.Unread == old.Unread && m.GmailCategory == old.GmailCategory &&
+				m.HeaderID == old.HeaderID && slices.Equal(m.ParentIDs, old.ParentIDs) {
 				continue
 			}
 			if !m.Full {
@@ -107,7 +124,7 @@ func (s *Service) refreshIMAP(ctx context.Context, d store, email, source string
 		remove = append(remove, key)
 	}
 	if source == "inbox" {
-		err = s.commitMail(email, put, remove, nil, sync)
+		err = s.commitMail(email, mailChange{put: put, remove: remove, inbox: sync})
 		sync.changed = len(put)+len(remove) > 0
 	} else {
 		err = s.changeMail(email, put, remove, nil)
@@ -240,7 +257,7 @@ func (s *Service) message(ctx context.Context, d store, a Account, q MailQuery, 
 			return m, err
 		}
 	}
-	if q.Cached || i < 0 && d.folderIndex(a.Email, q.Folder) >= 0 {
+	if q.Cached || i < 0 && (d.folderIndex(a.Email, q.Folder) >= 0 || source == "inbox" && d.gmailCategories(a.Email)) {
 		return mailbox.Message{}, errors.New(staleMessage)
 	}
 	if d.localMail(a) {
@@ -297,6 +314,15 @@ func (s *Service) fetchBody(ctx context.Context, d store, a Account, q MailQuery
 	s.write.Lock()
 	defer s.write.Unlock()
 	now := s.read()
+	// FETCH returns the physical INBOX. Its cached Gmail category belongs
+	// to the scoped UID and is not part of the downloaded MIME content.
+	if source == "inbox" && now.gmailCategories(a.Email) {
+		j := now.localIndex(a.Email, q.Folder, q.ID)
+		if j < 0 {
+			return mailbox.Message{}, errors.New(staleMessage)
+		}
+		m.GmailCategory = now.Messages[a.Email][j].GmailCategory
+	}
 	if !sameAccount(d, now, a.Email) || m.ID != q.ID || m.Folder != source || !now.inView(a.Email, q.Folder, m) {
 		return mailbox.Message{}, errors.New(staleMessage)
 	}

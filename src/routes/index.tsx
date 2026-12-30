@@ -12,7 +12,8 @@ import {
   type Glaze,
 } from "@openvibekit/ceraui"
 import {
-  Check,
+  ArrowLeft,
+  CalendarDays,
   PenLine,
   Command,
   Menu,
@@ -45,23 +46,17 @@ import type { ComposerSnapshot } from "../ComposePane"
 import { draftReply, type ReplyThread } from "../ReplyChat"
 import { MailPane, type PendingRead } from "../MailPane"
 import { FolderNavigation } from "../FolderNavigation"
-import { folderCount, folderName, isCustomFolder, type Folder } from "../folders"
-import { useReaderSummaries } from "../ReaderAI"
+import { folderCount, folderName, isCustomFolder, isInboxView, type Folder } from "../folders"
 import { MailUpdates } from "../MailUpdates"
 import { SendStatus, useOutbox, type Delivery } from "../Outbox"
+import { localDay } from "../calendar-dates"
 import { Notice, Sender } from "../shared"
 import mark from "../../assets/mark.png"
 
 export const Route = createFileRoute("/")({ component: App })
+const CalendarPane = lazy(() => import("../CalendarPane"))
 const ComposePane = lazy(() => import("../ComposePane"))
 type EditorDraft = { initial: Letter; reviewSend: boolean; original?: string; recovery?: Delivery }
-const glazes = [
-  ["ivory", "象牙白", "Ivory"],
-  ["celadon", "青瓷", "Celadon"],
-  ["mist", "雾蓝", "Mist"],
-  ["rose", "胭脂", "Rose"],
-  ["lilac", "丁香", "Lilac"],
-] as const
 
 function afterReading(account: Account, folder: Folder): Account {
   if (folder === "drafts") return account
@@ -132,7 +127,11 @@ function useNativeFullscreen(desktop?: boolean) {
 function App() {
   const [state, setState] = useState<State>()
   useNativeFullscreen(state?.desktop)
-  const [selectedSection, setSection] = useState<"chat" | "compose" | Folder>("chat")
+  const [selectedSection, setSelectedSection] = useState<"chat" | "compose" | Folder>("chat")
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [calendarSelection, setCalendarSelection] = useState<{ date: string; id?: string }>()
+  const [calendarRevision, updateCalendar] = useState(0)
+  const [dismissed] = useState(() => new Set<string>())
   const [chat, setChat] = useState<Chat | null>(null)
   const [text, setText] = useState("")
   const [pending, setPending] = useState("")
@@ -151,8 +150,9 @@ function App() {
   const [replace, setReplace] = useState<EditorDraft>()
   const [notice, setNotice] = useState("")
   const [cacheVersion, setCacheVersion] = useState(0)
+  const [folderVersions, setFolderVersions] = useState<Record<string, number>>({})
   const [outgoingVersions, setOutgoingVersions] = useState<Record<string, number>>({})
-  const [alertInbox, setAlertInbox] = useState<{ email: string; key: number; latestId?: string }>()
+  const [mailTarget, setMailTarget] = useState<{ email: string; key: number; folder?: Folder; id?: string }>()
   const unreadRequest = useRef(0)
   const pendingReads = useRef(new Set<PendingRead>())
   const locale = useLanguage(state?.prefs.language, (language) => void preferences({ language }))
@@ -177,25 +177,27 @@ function App() {
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
   }, [unfinished])
-  // An alert opens that mailbox without changing the sender of an unfinished
+  // An alert or calendar link opens that mailbox without changing the sender of an unfinished
   // conversation or a draft kept in the editor.
   const browsing = selectedSection !== "chat" && selectedSection !== "compose"
-  const selected = browsing && alertInbox ? alertInbox.email : state?.prefs.email
+  const selected = browsing && mailTarget ? mailTarget.email : state?.prefs.email
   const account = state?.accounts?.find((a) => a.email === selected) ?? state?.accounts?.[0]
-  const summaries = useReaderSummaries(account?.email)
-  // A custom folder belongs to exactly one account. When it disappears, never
-  // request its contents using a different account's credentials.
-  const section =
-    isCustomFolder(selectedSection) && !account?.folders?.some((f) => f.id === selectedSection)
-      ? "inbox"
-      : selectedSection
+  // Custom folders and provider-specific categories may disappear on account switch.
+  const section = browsing && account && !folderName(account, selectedSection, en) ? "inbox" : selectedSection
   useEffect(() => {
-    if (section !== selectedSection) setSection(section)
+    if (section !== selectedSection) setSelectedSection(section)
   }, [section, selectedSection])
   useEffect(() => {
-    if (alertInbox && (!browsing || account?.email !== alertInbox.email)) setAlertInbox(undefined)
-  }, [browsing, account?.email, alertInbox])
+    if (mailTarget && (!browsing || account?.email !== mailTarget.email)) setMailTarget(undefined)
+  }, [browsing, account?.email, mailTarget])
 
+  function setSection(next: typeof selectedSection) {
+    setCalendarOpen(false)
+    setSelectedSection(next)
+  }
+  function selectDay(date: string, id?: string) {
+    setCalendarSelection({ date, id })
+  }
   function mailChanged(emails?: ReadonlySet<string>) {
     if (account && (!emails || emails.has(account.email))) setCacheVersion((v) => v + 1)
     void refreshCounts()
@@ -264,7 +266,10 @@ function App() {
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        if (!document.querySelector("dialog[open]")) setDrawer(false)
+        if (!document.querySelector("dialog[open]")) {
+          if (drawer) setDrawer(false)
+          else setCalendarOpen(false)
+        }
         return
       }
       if (
@@ -454,8 +459,11 @@ function App() {
   }
   function select(email: string) {
     if (busy || account?.email === email) return
-    setAlertInbox(undefined)
-    if (section === "chat" && (chat?.saved || reply)) reset()
+    setMailTarget(undefined)
+    if (section === "chat" && (chat?.saved || reply)) {
+      reset()
+      if (calendarOpen) setCalendarOpen(true)
+    }
     setDrawer(false)
     void preferences({ email })
   }
@@ -501,10 +509,12 @@ function App() {
       setPending("")
     }
   }
-  function openFolder(key: Folder) {
+  function openFolder(key: Folder, target?: { email: string; id?: string }) {
     if (busy) return
-    // Returning to the inbox later shouldn't reopen a past notification.
-    if (key !== "inbox" && alertInbox?.latestId) setAlertInbox({ ...alertInbox, latestId: undefined })
+    if (target) setMailTarget((old) => ({ ...target, folder: key, key: (old?.key ?? 0) + 1 }))
+    // Keep the active mailbox but don't replay the link on a later visit.
+    else if (mailTarget?.folder && key !== mailTarget.folder)
+      setMailTarget({ email: mailTarget.email, key: mailTarget.key })
     setDrawer(false)
     setSection(key)
     setError("")
@@ -537,14 +547,41 @@ function App() {
     state,
     select,
     refresh,
+    calendar: {
+      show: (event) => {
+        selectDay(event.date, event.id)
+        setCalendarOpen(true)
+      },
+      select: selectDay,
+      revision: calendarRevision,
+      dismissed,
+    },
     settings: (tab) => {
       setDrawer(false)
       setSettings(tab)
     },
   }
   const { glaze, dark } = state.prefs
-  const current = folderName(account, section, en)
+  const current = calendarOpen ? t("日历", "Calendar") : folderName(account, section, en)
+  const targeted = mailTarget?.folder === section && mailTarget.email === account.email
+  // Arrival and send events only affect specific views. A bulk action can
+  // affect any open folder in the account, including overlapping local stars.
+  const watchesInbox = isInboxView(section) || (account.server?.protocol === "pop3" && section === "starred")
+  const listVersion =
+    section === "sent" || section === "drafts"
+      ? (outgoingVersions[account.email] ?? 0)
+      : watchesInbox
+        ? cacheVersion
+        : 0
   const history = state.chats ?? []
+  async function refreshFolderAction() {
+    // Some IMAP batches may succeed even if the final batch fails.
+    setFolderVersions((versions) => ({
+      ...versions,
+      [session.account.email]: (versions[session.account.email] ?? 0) + 1,
+    }))
+    await refreshCounts()
+  }
   const filtered = history.filter((c) =>
     chatTitle(c, en)
       .toLowerCase()
@@ -588,17 +625,18 @@ function App() {
               <FolderNavigation
                 key={account.email}
                 session={session}
-                active={section}
+                active={calendarOpen ? "calendar" : section}
                 open={openFolder}
                 disabled={busy}
                 notify={setNotice}
                 onDelete={() => setCacheVersion((v) => v + 1)}
+                onMessagesChanged={refreshFolderAction}
                 markRead={async (folder) => {
                   setError("")
                   try {
                     const { count } = await call("mail.readFolder", {
                       email: account.email,
-                      folder: folder.id,
+                      folder: folder.key,
                     })
                     setNotice(
                       t(
@@ -609,8 +647,7 @@ function App() {
                   } catch (e) {
                     setError(getError(e))
                   } finally {
-                    // Some IMAP batches can succeed before the connection is interrupted.
-                    mailChanged()
+                    await refreshFolderAction()
                   }
                 }}
               />
@@ -634,7 +671,9 @@ function App() {
                   <div key={c.id} className="history-item">
                     <button
                       className="nav-row history"
-                      aria-current={section === "chat" && c.id === chat?.id ? "page" : undefined}
+                      aria-current={
+                        !calendarOpen && section === "chat" && c.id === chat?.id ? "page" : undefined
+                      }
                       disabled={busy}
                       onClick={() => openChat(c)}
                       title={chatTitle(c, en)}
@@ -662,7 +701,7 @@ function App() {
               <Sender session={session} profile disabled={busy} />
             </div>
           </aside>
-          <main>
+          <main data-calendar={calendarOpen}>
             <header className="topbar" data-omnigo-drag="">
               <IconButton
                 variant="ghost"
@@ -683,57 +722,65 @@ function App() {
                 <Menu size={20} />
               </IconButton>
               <div className="bar-line" />
-              <SegmentedControl
-                className="mode-switch"
-                aria-label={t("写信方式", "Writing mode")}
-                value={section}
-                items={[
-                  {
-                    value: "chat",
-                    label: (
-                      <>
-                        <MessageSquare size={15} />
-                        {t("对话", "Chat")}
-                      </>
-                    ),
-                  },
-                  {
-                    value: "compose",
-                    label: (
-                      <>
-                        <PenLine size={15} />
-                        {t("新邮件", "New mail")}
-                      </>
-                    ),
-                  },
-                ]}
-                onValueChange={(value) => {
-                  if (busy) return
-                  if (value === "compose") startLetter()
-                  else showChat()
-                }}
-              />
+              {calendarOpen ? (
+                <Button variant="ghost" size="sm" onClick={() => setCalendarOpen(false)}>
+                  <ArrowLeft size={17} />
+                  {section === "chat"
+                    ? t("返回对话", "Back to chat")
+                    : section === "compose"
+                      ? t("返回写信", "Back to draft")
+                      : t("返回邮件", "Back to mail")}
+                </Button>
+              ) : (
+                <SegmentedControl
+                  className="mode-switch"
+                  aria-label={t("写信方式", "Writing mode")}
+                  value={section}
+                  items={[
+                    {
+                      value: "chat",
+                      label: (
+                        <>
+                          <MessageSquare size={15} />
+                          {t("对话", "Chat")}
+                        </>
+                      ),
+                    },
+                    {
+                      value: "compose",
+                      label: (
+                        <>
+                          <PenLine size={15} />
+                          {t("新邮件", "New mail")}
+                        </>
+                      ),
+                    },
+                  ]}
+                  onValueChange={(value) => {
+                    if (busy) return
+                    if (value === "compose") startLetter()
+                    else showChat()
+                  }}
+                />
+              )}
               {current && (
                 <strong className="folder-title" title={current}>
                   {current}
                 </strong>
               )}
               <div className="spacer" />
-              <div className="glazes" role="group" aria-label={t("瓷面釉色", "Glaze")}>
-                {glazes.map(([key, label, english]) => (
-                  <button
-                    key={key}
-                    className={"swatch " + key}
-                    title={t(label, english)}
-                    aria-label={t(label, english)}
-                    aria-pressed={glaze === key}
-                    onClick={() => preferences({ glaze: key })}
-                  >
-                    {glaze === key && <Check size={12} strokeWidth={2.4} />}
-                  </button>
-                ))}
-              </div>
-              <div className="bar-line right-line" />
+              <IconButton
+                className="calendar-toggle"
+                variant="ghost"
+                size="sm"
+                aria-label={t("日历", "Calendar")}
+                title={t("日历", "Calendar")}
+                aria-pressed={calendarOpen}
+                disabled={busy}
+                onClick={() => setCalendarOpen(!calendarOpen)}
+              >
+                <CalendarDays size={19} />
+              </IconButton>
               <IconButton
                 variant="ghost"
                 size="sm"
@@ -782,10 +829,36 @@ function App() {
                 ))}
               </div>
             )}
+            {calendarOpen && (
+              <Suspense
+                fallback={
+                  <div className="empty">
+                    <Spinner />
+                  </div>
+                }
+              >
+                <CalendarPane
+                  key={account.email}
+                  email={account.email}
+                  day={calendarSelection?.date ?? localDay()}
+                  selectedId={calendarSelection?.id}
+                  select={selectDay}
+                  revision={calendarRevision}
+                  changed={() => updateCalendar((v) => v + 1)}
+                  openMail={(folder, id) => {
+                    if (!folderName(account, folder, en)) {
+                      setNotice(t("找不到原邮件所在的文件夹。", "The original folder is unavailable."))
+                      return
+                    }
+                    openFolder(folder as Folder, { email: account.email, id })
+                  }}
+                />
+              </Suspense>
+            )}
             {composing && (
               <Suspense
                 fallback={
-                  section === "compose" ? (
+                  !calendarOpen && section === "compose" ? (
                     <div className="empty">
                       <Spinner />
                     </div>
@@ -798,7 +871,7 @@ function App() {
                   initial={composing.initial}
                   restored={composing.recovery?.content}
                   reviewSend={composing.reviewSend}
-                  active={section === "compose"}
+                  active={!calendarOpen && section === "compose"}
                   session={session}
                   dirty={dirty}
                   onDirty={setDirty}
@@ -838,22 +911,18 @@ function App() {
               />
             ) : section === "compose" ? null : (
               <MailPane
-                key={section + account.email + (account.server?.protocol ?? "") + (alertInbox?.key ?? "")}
+                key={section + account.email + (account.server?.protocol ?? "") + (mailTarget?.key ?? "")}
                 session={session}
-                summaries={summaries}
                 folder={section}
                 refreshCounts={refreshCounts}
                 notify={setNotice}
                 pendingReads={pendingReads}
                 openedMessage={openedMessage}
-                cacheVersion={
-                  section === "sent" || section === "drafts"
-                    ? (outgoingVersions[account.email] ?? 0)
-                    : cacheVersion
-                }
+                cacheVersion={listVersion}
+                folderVersion={folderVersions[account.email] ?? 0}
                 saveListWidth={(listWidth) => void preferences({ listWidth })}
-                cachedOnly={section === "inbox" && alertInbox?.email === account.email}
-                initialMessageId={alertInbox?.latestId}
+                cachedOnly={targeted}
+                initialMessageId={targeted ? mailTarget.id : undefined}
                 reply={replyInChat}
                 compose={startLetter}
               />
@@ -865,8 +934,7 @@ function App() {
             changed={mailChanged}
             outgoing={outgoingChanged}
             open={(email, latestId) => {
-              setAlertInbox({ email, latestId, key: Date.now() })
-              openFolder("inbox")
+              openFolder("inbox", { email, id: latestId })
             }}
           />
           {settings && (
@@ -875,6 +943,7 @@ function App() {
               page={settings}
               notify={setNotice}
               notifications={(enabled) => void preferences({ muteNotifications: !enabled })}
+              setGlaze={(glaze) => void preferences({ glaze })}
               setReflow={(reflow) => void preferences({ reflow })}
               close={() => setSettings(null)}
             />

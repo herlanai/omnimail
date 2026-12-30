@@ -36,8 +36,57 @@ type Attachment struct {
 	Data string `json:"data"`
 }
 
+// AISummary is local reader state, separate from the email and its list preview.
+type AISummary struct {
+	Text  string        `json:"text"`
+	Count int           `json:"count"`
+	Links []SummaryLink `json:"links"`
+}
+
+type SummaryLink struct {
+	Phrase string         `json:"phrase"`
+	Quote  string         `json:"quote"`
+	Source *SummaryTarget `json:"source,omitempty"` // Nil points into the current message.
+}
+
+type SummaryTarget struct {
+	ID       string    `json:"id"`
+	Folder   string    `json:"folder"`
+	HeaderID string    `json:"headerId"`
+	Date     time.Time `json:"date"`
+	From     string    `json:"from"`
+}
+
+// Links use unique phrases, in reading order. Recompute positions locally
+// instead of persisting byte offsets that differ between Go and JavaScript.
+func (s AISummary) Valid() bool {
+	if len(s.Text) > 95_000 || strings.TrimSpace(s.Text) == "" || strings.ContainsRune(s.Text, 0) ||
+		s.Count < 1 || s.Count > 8 || len(s.Links) > 12 {
+		return false
+	}
+	end := 0
+	for _, link := range s.Links {
+		at := strings.Index(s.Text, link.Phrase)
+		if at < end || at != strings.LastIndex(s.Text, link.Phrase) || strings.TrimSpace(link.Phrase) == "" ||
+			len(link.Phrase) > 256 || strings.TrimSpace(link.Quote) == "" || len(link.Quote) > 1536 {
+			return false
+		}
+		if src := link.Source; src != nil && (src.ID == "" || src.Folder == "" || src.HeaderID == "" ||
+			len(src.ID) > 256 || len(src.Folder) > 256 || len(src.HeaderID) > 256 || len(src.From) > 2048) {
+			return false
+		}
+		end = at + len(link.Phrase)
+	}
+	return true
+}
+
 type Message struct {
 	ID                  string       `json:"id"`
+	HeaderID            string       `json:"headerId,omitempty"`  // Digest of Message-ID, never a mailbox locator.
+	ParentIDs           []string     `json:"parentIds,omitempty"` // Ancestor digests, direct parent last.
+	GmailCategory       string       `json:"gmailCategory,omitempty"`
+	GmailUID            uint32       `json:"gmailUid,omitempty"` // Read-only correspondence for cached POP copies.
+	GmailValidity       uint32       `json:"gmailValidity,omitempty"`
 	Folder              string       `json:"folder"`
 	From                string       `json:"from"`
 	FromName            string       `json:"fromName"`
@@ -46,6 +95,7 @@ type Message struct {
 	Bcc                 string       `json:"bcc,omitempty"`
 	Subject             string       `json:"subject"`
 	Body                string       `json:"body"`
+	AISummary           *AISummary   `json:"aiSummary,omitempty"`
 	RichBody            string       `json:"richBody,omitempty"` // Sanitized read-only HTML.
 	Full                bool         `json:"-"`                  // Complete body available for local caching.
 	HTML                string       `json:"html,omitempty"`

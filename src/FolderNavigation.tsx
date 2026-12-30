@@ -1,4 +1,5 @@
-import { useCallback, useState, type DragEvent } from "react"
+import { useCallback, useRef, useState, type DragEvent } from "react"
+import { createPortal } from "react-dom"
 import { Button, Dialog, Field, IconButton, Input, Spinner } from "@openvibekit/ceraui"
 import {
   Ellipsis,
@@ -11,10 +12,12 @@ import {
   Trash2,
 } from "lucide-react"
 import { call, getError, type Session } from "./api"
-import { sidebarFolders, isCustomFolder, type CustomFolder, type Folder } from "./folders"
+import { sidebarFolders, isCustomFolder, type CustomFolder, type Folder, type SidebarFolder } from "./folders"
 import { useLocale } from "./locale"
 import { ContextMenu, MenuItem, type MenuTarget } from "./ContextMenu"
 import { FolderRules } from "./FolderRules"
+import { UnreadBadge } from "./UnreadBadge"
+import { DeleteMessagesDialog } from "./DeleteMessagesDialog"
 import "./folders.css"
 
 export function FolderNavigation({
@@ -24,6 +27,7 @@ export function FolderNavigation({
   disabled,
   notify,
   onDelete,
+  onMessagesChanged,
   markRead,
 }: {
   session: Session
@@ -32,18 +36,23 @@ export function FolderNavigation({
   disabled: boolean
   notify: (message: string) => void
   onDelete: () => void
-  markRead: (folder: CustomFolder) => Promise<void>
+  onMessagesChanged: () => Promise<void>
+  markRead: (folder: SidebarFolder) => Promise<void>
 }) {
   const { t, en } = useLocale()
   const { account } = session
-  const [dialog, setDialog] = useState<{ id: string; action: FolderAction | "rules" }>()
+  const [dialog, setDialog] = useState<
+    { id: string; action: FolderAction | "rules" } | { id: string; action: "messages"; host: Element }
+  >()
   const [menu, setMenu] = useState<MenuTarget>()
   const closeMenu = useCallback(() => setMenu(undefined), [])
   const [marking, setMarking] = useState<string>()
   const managed = account.folders?.find((f) => f.id === dialog?.id)
-  const target = account.folders?.find((f) => f.id === menu?.id)
   const create = t("新建文件夹", "New folder")
   const rows = sidebarFolders(account, en)
+  const target = rows.find((row) => row.key === menu?.id)
+  const source = rows.find((row) => row.key === dialog?.id)
+  const pulled = useRef(false)
   const [dragging, setDragging] = useState<Folder>()
   const [dropAfter, setDropAfter] = useState<Folder>()
   const [saving, setSaving] = useState(false)
@@ -60,16 +69,20 @@ export function FolderNavigation({
     setMenu({ id, row, keyboard, x, y, toggle })
   }
 
-  function show(action: "rename" | "delete" | "rules") {
+  function show(action: "rename" | "delete" | "rules" | "messages") {
     if (!menu) return
     closeMenu()
-    setDialog({ id: menu.id, action })
+    menu.row.focus({ preventScroll: true })
+    // The sidebar itself is hidden when the window shrinks to drawer width.
+    if (action === "messages")
+      setDialog({ id: menu.id, action, host: menu.row.closest("[data-cera]") ?? document.body })
+    else setDialog({ id: menu.id, action })
   }
 
-  async function readAll(folder: CustomFolder) {
+  async function readAll(folder: SidebarFolder) {
     closeMenu()
-    if (marking || !folder.unread) return
-    setMarking(folder.id)
+    if (disabled || saving || marking || !folder.count || folder.key === "drafts") return
+    setMarking(folder.key)
     try {
       await markRead(folder)
     } finally {
@@ -105,7 +118,12 @@ export function FolderNavigation({
   }
   return (
     <>
-      <nav aria-label={t("邮箱文件夹", "Mail folders")}>
+      <nav
+        aria-label={t("邮箱文件夹", "Mail folders")}
+        onPointerDownCapture={() => {
+          pulled.current = false
+        }}
+      >
         <div className="side-label">
           {t("邮箱", "Mail")}
           <IconButton
@@ -120,7 +138,8 @@ export function FolderNavigation({
             <Plus size={17} />
           </IconButton>
         </div>
-        {rows.map(({ key, name, icon: Icon, count }, index) => {
+        {rows.map((row, index) => {
+          const { key, name, icon: Icon, count } = row
           const custom = isCustomFolder(key)
           return (
             <div
@@ -147,7 +166,6 @@ export function FolderNavigation({
                 if (after) void reorder(dragging, after)
               }}
               onContextMenu={(e) => {
-                if (!custom) return
                 e.preventDefault()
                 const button = (e.target as Element).closest("button")
                 if (button) openMenu(key, button, e.clientX, e.clientY)
@@ -157,11 +175,14 @@ export function FolderNavigation({
                 className="nav-row"
                 disabled={disabled}
                 aria-current={key === active ? "page" : undefined}
-                aria-haspopup={custom ? "menu" : undefined}
-                aria-expanded={custom ? menu?.id === key : undefined}
+                aria-haspopup="menu"
+                aria-expanded={menu?.id === key}
                 aria-busy={marking === key || undefined}
                 title={custom ? name + t(" · 拖动排序", " · Drag to reorder") : undefined}
-                onClick={() => open(key)}
+                onClick={(e) => {
+                  // Pointer capture can fire a click even after a canceled drag.
+                  if (!pulled.current || e.detail === 0) open(key)
+                }}
                 draggable={custom && !disabled && !saving}
                 onDragStart={(e) => {
                   if (!custom || disabled || saving) return e.preventDefault()
@@ -172,7 +193,7 @@ export function FolderNavigation({
                 onDragEnd={clearDrag}
                 aria-keyshortcuts={custom ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
                 onKeyDown={(e) => {
-                  if (custom && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
+                  if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
                     e.preventDefault()
                     openMenu(key, e.currentTarget)
                     return
@@ -190,19 +211,25 @@ export function FolderNavigation({
                     <Spinner />
                   </span>
                 ) : (
-                  count > 0 && (
+                  count > 0 &&
+                  (key === "drafts" ? (
                     <span
                       className="count"
-                      data-kind={key === "drafts" ? "drafts" : "unread"}
-                      title={
-                        key === "drafts"
-                          ? t(`${count} 封草稿`, `${count} drafts`)
-                          : t(`${count} 封未读`, `${count} unread`)
-                      }
+                      data-kind="drafts"
+                      title={t(`${count} 封草稿`, `${count} drafts`)}
                     >
                       {count}
                     </span>
-                  )
+                  ) : (
+                    <UnreadBadge
+                      count={count}
+                      disabled={disabled || saving || !!marking || !!dragging}
+                      onDrag={() => {
+                        pulled.current = true
+                      }}
+                      onRead={() => void readAll(row)}
+                    />
+                  ))
                 )}
               </button>
               {custom && (
@@ -226,46 +253,83 @@ export function FolderNavigation({
       </nav>
       {menu && target && (
         <ContextMenu target={menu} label={t("文件夹菜单", "Folder menu")} close={closeMenu}>
-          <MenuItem icon={PenLine} label={t("编辑文件夹", "Edit folder")} choose={() => show("rename")} />
-          <MenuItem icon={ListFilter} label={t("管理规则", "Manage rules")} choose={() => show("rules")} />
-          <hr />
+          {isCustomFolder(target.key) && (
+            <>
+              <MenuItem icon={PenLine} label={t("编辑文件夹", "Edit folder")} choose={() => show("rename")} />
+              <MenuItem
+                icon={ListFilter}
+                label={t("管理规则", "Manage rules")}
+                choose={() => show("rules")}
+              />
+              <hr />
+            </>
+          )}
           <MenuItem
             icon={MailCheck}
             label={t("全部标为已读", "Mark all as read")}
-            hint={target.unread ? String(target.unread) : undefined}
-            disabled={!target.unread || !!marking}
+            hint={target.key !== "drafts" && target.count ? String(target.count) : undefined}
+            disabled={target.key === "drafts" || !target.count || !!marking || disabled}
             choose={() => void readAll(target)}
           />
           <hr />
-          <MenuItem
-            icon={Trash2}
-            danger
-            label={t("删除文件夹", "Delete folder")}
-            disabled={marking === target.id}
-            choose={() => show("delete")}
-          />
+          {isCustomFolder(target.key) ? (
+            <MenuItem
+              icon={Trash2}
+              danger
+              label={t("删除文件夹", "Delete folder")}
+              disabled={marking === target.key}
+              choose={() => show("delete")}
+            />
+          ) : (
+            <MenuItem
+              icon={Trash2}
+              danger
+              label={
+                target.key === "trash"
+                  ? t("彻底删除邮件…", "Delete permanently…")
+                  : t("批量删除邮件…", "Delete messages…")
+              }
+              disabled={disabled || !!marking}
+              choose={() => show("messages")}
+            />
+          )}
         </ContextMenu>
       )}
       {dialog?.action === "rules" && managed && (
         <FolderRules session={session} folder={managed} close={() => setDialog(undefined)} />
       )}
-      {dialog && dialog.action !== "rules" && (dialog.action === "create" || managed) && (
-        <FolderDialog
-          session={session}
-          folder={managed}
-          action={dialog.action}
-          close={() => setDialog(undefined)}
-          done={(action, name) => {
-            setDialog(undefined)
-            if (action === "delete") {
-              onDelete()
-              notify(t("文件夹已删除，邮件已移回收件箱。", "Folder deleted. Messages returned to Inbox."))
-            } else if (action === "create") {
-              notify(t(`已创建文件夹「${name}」`, `Created folder “${name}”`))
-            }
-          }}
-        />
-      )}
+      {dialog?.action === "messages" &&
+        source &&
+        createPortal(
+          <DeleteMessagesDialog
+            email={account.email}
+            folder={source}
+            close={() => setDialog(undefined)}
+            notify={notify}
+            changed={onMessagesChanged}
+          />,
+          dialog.host,
+        )}
+      {dialog &&
+        dialog.action !== "rules" &&
+        dialog.action !== "messages" &&
+        (dialog.action === "create" || managed) && (
+          <FolderDialog
+            session={session}
+            folder={managed}
+            action={dialog.action}
+            close={() => setDialog(undefined)}
+            done={(action, name) => {
+              setDialog(undefined)
+              if (action === "delete") {
+                onDelete()
+                notify(t("文件夹已删除，邮件已移回收件箱。", "Folder deleted. Messages returned to Inbox."))
+              } else if (action === "create") {
+                notify(t(`已创建文件夹「${name}」`, `Created folder “${name}”`))
+              }
+            }}
+          />
+        )}
     </>
   )
 }

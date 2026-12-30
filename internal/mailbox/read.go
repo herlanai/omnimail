@@ -156,6 +156,13 @@ func Read(ctx context.Context, a Account, key, id string) (Message, error) {
 	return items[0], nil
 }
 
+// Without a dedicated Starred mailbox, a UID in INBOX only belongs to the
+// Starred view while it remains flagged. Recheck before applying a mutation.
+func (f folder) includes(flags []imap.Flag) bool {
+	return !slices.Contains(flags, imap.FlagDeleted) &&
+		(f.key != "starred" || f.name != "INBOX" || slices.Contains(flags, imap.FlagFlagged))
+}
+
 func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]Message, retained map[string]bool, batch *BodyBatch) ([]Message, error) {
 	full := size != previewBytes
 	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: size}}
@@ -191,8 +198,7 @@ func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]
 	out := make([]Message, 0, len(rows))
 	for _, row := range rows {
 		e := row.Envelope
-		if row.UID == 0 || e == nil || slices.Contains(row.Flags, imap.FlagDeleted) ||
-			(f.key == "starred" && f.name == "INBOX" && !slices.Contains(row.Flags, imap.FlagFlagged)) {
+		if row.UID == 0 || e == nil || !f.includes(row.Flags) {
 			continue
 		}
 		m := Message{
@@ -218,6 +224,9 @@ func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]
 		}
 		if hit {
 			m.Preview = cached.Preview
+			// ENVELOPE omits References. Keep the ancestry parsed on the
+			// previous fetch of this exact, immutable UID.
+			m.HeaderID, m.ParentIDs = cached.HeaderID, cached.ParentIDs
 		} else if full || known != nil && complete {
 			m.parseContent(raw, true)
 			m.Full = complete && m.Warning == "" && f.UIDValidity != 0
@@ -229,7 +238,16 @@ func (s *session) fetch(f folder, set imap.NumSet, size int64, known map[string]
 				m.Warning = "邮件内容不完整，请在原邮箱查看完整正文和附件"
 			}
 		} else {
-			m.Preview = preview(plainBody(raw))
+			partial := parsePreview(raw)
+			m.Preview = preview(partial.Body)
+			m.HeaderID, m.ParentIDs = partial.HeaderID, partial.ParentIDs
+		}
+		// Older cache entries and truncated headers can still use ENVELOPE.
+		if m.HeaderID == "" {
+			m.HeaderID = headerID(e.MessageID)
+		}
+		if len(m.ParentIDs) == 0 {
+			m.ParentIDs = parentIDs(m.HeaderID, nil, e.InReplyTo)
 		}
 		if batch != nil && !full && len(out) < batchWindow && !cached.Full && !m.Full && m.Warning == "" {
 			batch.consider(f, m.ID, row.UID, row.RFC822Size)
@@ -324,10 +342,10 @@ func preview(body string) string {
 	return line
 }
 
-func plainBody(raw []byte) string {
+func parsePreview(raw []byte) Message {
 	var m Message
 	m.parseContent(raw, false)
-	return m.Body
+	return m
 }
 
 func (m *Message) parseContent(raw []byte, full bool) {
@@ -341,8 +359,10 @@ func (m *Message) parseContent(raw []byte, full bool) {
 }
 
 func (m *Message) readMIME(reader *mail.Reader, full bool) {
+	m.readThreadHeaders(&reader.Header)
 	var rich string
 	var images relatedImages
+	var invitation []byte
 	left := int64(attachmentBytes)
 	budget := int64(readBytes)
 	for {
@@ -366,6 +386,9 @@ func (m *Message) readMIME(reader *mail.Reader, full bool) {
 			name = path.Base(strings.ReplaceAll(name, "\\", "/"))
 			if !validName(name) {
 				name = "附件"
+				if kind, _, _ := h.ContentType(); kind == "text/calendar" {
+					name = "invite.ics"
+				}
 			}
 			data, err := io.ReadAll(io.LimitReader(p.Body, left+1))
 			if err != nil || int64(len(data)) > left {
@@ -382,6 +405,16 @@ func (m *Message) readMIME(reader *mail.Reader, full bool) {
 			continue
 		}
 		kind, _, _ := h.ContentType()
+		if full && kind == "text/calendar" && invitation == nil {
+			// Invitations often arrive as a third multipart/alternative part.
+			// Give explicit attachments priority over this optional copy.
+			const maxInvite = 72 << 10
+			data, err := io.ReadAll(io.LimitReader(p.Body, maxInvite+1))
+			if err == nil && len(data) <= maxInvite && bytes.HasPrefix(bytes.TrimSpace(data), []byte("BEGIN:VCALENDAR")) {
+				invitation = data
+			}
+			continue
+		}
 		if kind != "text/plain" && kind != "text/html" && kind != "text/markdown" {
 			if full && (cid != "" || location != "") {
 				images.readPart(cid, location, p.Body)
@@ -422,6 +455,11 @@ func (m *Message) readMIME(reader *mail.Reader, full bool) {
 	}
 	if full {
 		m.RichBody = cleanRichBody(rich, images)
+		if invitation != nil && int64(len(invitation)) <= left && !slices.ContainsFunc(m.Attachments, func(a Attachment) bool {
+			return strings.EqualFold(path.Ext(a.Name), ".ics")
+		}) {
+			m.Attachments = append(m.Attachments, Attachment{Name: "invite.ics", Data: base64.StdEncoding.EncodeToString(invitation)})
+		}
 	}
 	if m.Body == "" && !strings.Contains(m.Markdown, "data:image/") {
 		m.Body = m.Markdown

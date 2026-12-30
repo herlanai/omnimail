@@ -37,7 +37,7 @@ func TestReadFolderLocal(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			for _, invalid := range []ReadFolderInput{{work, folder}, {email, "inbox"}, {email, "custom-missing"}, {email, ""}} {
+			for _, invalid := range []ReadFolderInput{{work, folder}, {email, "drafts"}, {email, "custom-missing"}, {email, ""}} {
 				if got := s.ReadFolder(ctx, invalid); got.Error == "" || got.Count != 0 {
 					t.Fatalf("invalid folder %+v accepted", invalid)
 				}
@@ -66,6 +66,75 @@ func TestReadFolderLocal(t *testing.T) {
 	}
 }
 
+func TestReadFolderInboxUsesEntireBadgeScope(t *testing.T) {
+	s, ctx := popService(t), t.Context()
+	custom := createMailFolder(t, s, popAddress, "Customers")
+	rows := []mailbox.Message{
+		{ID: "forced", Folder: "inbox", Subject: "Flash sale", Unread: true},
+		{ID: "digest", Folder: "inbox", Subject: "Newsletter", Unread: true, Starred: true},
+		{ID: "offer", Folder: "inbox", Subject: "Flash sale", Unread: true},
+		{ID: "filed", Folder: "inbox", Unread: true},
+		{ID: "draft", Folder: "drafts", Unread: true},
+		{ID: "junk", Folder: "junk", Unread: true, Starred: true},
+		{ID: "sent", Folder: "sent", Unread: true, Starred: true},
+	}
+	for i := range 637 {
+		rows = append(rows, mailbox.Message{ID: fmt.Sprintf("msg-%d", i), Folder: "inbox", Unread: true})
+	}
+	if err := s.changeMail(popAddress, rows, nil, func(next *store) {
+		next.classify(popAddress, "forced", "inbox")
+		next.classify(popAddress, "filed", custom)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ReadFolder(ctx, ReadFolderInput{popAddress, "inbox"}); got != (ReadFolderResult{Count: 638}) {
+		t.Fatalf("inbox: %+v", got)
+	}
+	s = openDemo(t, s.dir)
+	a := s.State(ctx, struct{}{}).Accounts[0]
+	want := FolderUnread{Subscriptions: 1, Promotions: 1, Starred: 2, Sent: 1, Junk: 1}
+	if a.Unread != 0 || a.UnreadByFolder != want || a.Drafts != 1 || a.Folders[0].Unread != 1 {
+		t.Fatalf("inbox changed other badges: %+v", a)
+	}
+	if got := s.ReadFolder(ctx, ReadFolderInput{popAddress, "starred"}); got != (ReadFolderResult{Count: 2}) {
+		t.Fatalf("starred: %+v", got)
+	}
+	if got := s.State(ctx, struct{}{}).Accounts[0].UnreadByFolder; got != (FolderUnread{Promotions: 1, Junk: 1}) {
+		t.Fatalf("local stars should overlap subscriptions and sent, not junk: %+v", got)
+	}
+}
+
+func TestReadFolderIMAPSource(t *testing.T) {
+	const email = "reader@demo.invalid"
+	s := letterDemo(t)
+	addIMAPFixture(t, s, email, "imap.demo.invalid")
+	rows := []mailbox.Message{
+		{ID: "letter", Folder: "inbox", Unread: true, Starred: true},
+		{ID: "digest", Folder: "inbox", Subject: "Newsletter", Unread: true},
+		{ID: "offer", Folder: "inbox", Subject: "Flash sale", Unread: true},
+		{ID: "flag", Folder: "starred", Unread: true, Starred: true},
+		{ID: "sent", Folder: "sent", Unread: true},
+		{ID: "trash", Folder: "trash", Unread: true},
+		{ID: "junk", Folder: "junk", Unread: true},
+	}
+	if err := s.changeMail(email, rows, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	views := []string{"inbox", "subscriptions", "promotions", "starred", "sent", "trash", "junk"}
+	for i, view := range views {
+		want := rows[i]
+		mark := func(_ context.Context, server mailbox.Account, source string, ids []string) (map[string]bool, error) {
+			if server.Email != email || source != want.Folder || !slices.Equal(ids, []string{want.ID}) {
+				t.Fatalf("%s selected %s %v, want %s %s", view, source, ids, want.Folder, want.ID)
+			}
+			return map[string]bool{want.ID: true}, nil
+		}
+		if got := s.readFolderWith(t.Context(), ReadFolderInput{email, view}, mark); got != (ReadFolderResult{Count: 1}) {
+			t.Fatalf("%s: %+v", view, got)
+		}
+	}
+}
+
 func seedReadFolder(t *testing.T, s *Service) ReadFolderInput {
 	t.Helper()
 	const email = "reader@demo.invalid"
@@ -83,9 +152,9 @@ func seedReadFolder(t *testing.T, s *Service) ReadFolderInput {
 func TestReadFolderIMAPPartialResult(t *testing.T) {
 	s, ctx := letterDemo(t), t.Context()
 	q := seedReadFolder(t, s)
-	mark := func(ctx context.Context, server mailbox.Account, ids []string) (map[string]bool, error) {
+	mark := func(ctx context.Context, server mailbox.Account, source string, ids []string) (map[string]bool, error) {
 		slices.Sort(ids)
-		if !slices.Equal(ids, []string{"one", "two"}) || server.Email != q.Email || server.Password != "imap-fixture-secret" {
+		if source != "inbox" || !slices.Equal(ids, []string{"one", "two"}) || server.Email != q.Email || server.Password != "imap-fixture-secret" {
 			t.Fatal("incorrect scope or account")
 		}
 		if !s.write.TryLock() {
@@ -123,7 +192,7 @@ func TestReadFolderIMAPQueuesWithManualFlags(t *testing.T) {
 		ctx := t.Context()
 		release := s.queueReadFlag(ctx, s.read().secretID(q.Email), "one")
 		var calls []string
-		mark := func(context.Context, mailbox.Account, []string) (map[string]bool, error) {
+		mark := func(context.Context, mailbox.Account, string, []string) (map[string]bool, error) {
 			calls = append(calls, "batch")
 			return map[string]bool{"one": true, "two": true}, nil
 		}
@@ -160,7 +229,7 @@ func TestReadFolderIMAPQueuesWithManualFlags(t *testing.T) {
 func TestReadFolderIMAPReplacedAccount(t *testing.T) {
 	s := letterDemo(t)
 	q := seedReadFolder(t, s)
-	replace := func(context.Context, mailbox.Account, []string) (map[string]bool, error) {
+	replace := func(context.Context, mailbox.Account, string, []string) (map[string]bool, error) {
 		addIMAPFixture(t, s, q.Email, "replacement.demo.invalid")
 		if err := s.changeMail(q.Email, []mailbox.Message{imapFixture(q.Email, "one")}, nil, nil); err != nil {
 			t.Fatal(err)

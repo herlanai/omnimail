@@ -40,17 +40,18 @@ import { feedback } from "./feedback"
 import { destinations, messageLetter, type MailAction } from "./mail-actions"
 import type { Folder } from "./folders"
 import { MenuItem } from "./ContextMenu"
-import { ReaderAI, ReaderSummary, readerText } from "./ReaderAI"
+import { ReaderAI, ReaderSummary, readerTask } from "./ReaderAI"
+import { SourceMail, type Summary, type SummaryLink } from "./SummaryLinks"
 import { bindReaderLinks } from "./reader-links"
 import { formattedBody, plainBody, ReaderBody } from "./ReaderBody"
 import { ReaderAttachments } from "./ReaderAttachments"
+import { useMessageEvent } from "./ReaderCalendar"
 import readerHTML from "./reader-html.css?inline"
 import "./reader.css"
 
 type Props = {
   m: Message
-  summary?: string
-  onSummary: (text: string) => void
+  onSummary: (summary: Summary) => void
   preview?: { error?: string; retry: () => void }
   files?: { error: string; retry: () => void }
   onAction: (action: MailAction) => Promise<void>
@@ -179,7 +180,6 @@ function ReaderPreview({ text, error, retry }: NonNullable<Props["preview"]> & {
 
 export function Reader({
   m,
-  summary,
   onSummary,
   preview,
   files,
@@ -198,12 +198,15 @@ export function Reader({
   const { email, local } = session.account
   const [working, setBusy] = useState(false)
   const busy = working || menuBusy || !!preview
+  const schedule = useMessageEvent(session, folder, preview ? undefined : m, busy)
   const [error, setError] = useState("")
   const [info, setInfo] = useState(false)
   const detailsId = useId()
   const [plain, setPlain] = useState(false)
   const [dialog, setDialog] = useState<"use" | "translate" | "ai">()
   const [summaryVersion, setSummaryVersion] = useState(0)
+  const summary = m.aiSummary ?? undefined
+  const [citation, setCitation] = useState<SummaryLink & { trigger: HTMLButtonElement }>()
   const [translation, setTranslation] = useState<{ language: string; text: string }>()
   const [chosenLanguage, setTarget] = useState<string>()
   const target = chosenLanguage ?? (/[\u3400-\u9fff]/.test(m.body) ? "en" : "zh")
@@ -244,15 +247,15 @@ export function Reader({
   }
   function translate() {
     void run(async () => {
-      const text = demo ?? (await readerText(m.body, "translateText", target, en))
+      const text = demo ?? (await readerTask(m.body, "translateText", target, en)).body
       setTranslation({ language: target, text })
       setDialog(undefined)
     })
   }
   function showReader() {
     void run(async () => {
-      if (session.state.desktop) await call("mail.reader", { query, english: en, plain, reflow, summary })
-      else if (!previewWindow(m, { dark, en, rich, summary }))
+      if (session.state.desktop) await call("mail.reader", { query, english: en, plain, reflow })
+      else if (!previewWindow(m, { dark, en, rich, summary: summary?.text }))
         throw new Error(t("请允许打开阅读窗口", "Allow pop-ups to open the reader."))
     })
   }
@@ -275,6 +278,16 @@ export function Reader({
     setError("")
     setDialog(type)
     setCopied(false)
+  }
+  function showSource(link: SummaryLink, trigger: HTMLButtonElement) {
+    setDialog(undefined)
+    setError("")
+    setCitation({ ...link, trigger })
+  }
+  function backToSummary() {
+    setCitation(undefined)
+    setError("")
+    setSummaryVersion((version) => version + 1)
   }
   function configure() {
     setDialog(undefined)
@@ -328,6 +341,7 @@ export function Reader({
           </Button>
           {!isDraft && tool(t("回复", "Reply"), Reply, () => newLetter(false))}
           {!isDraft && tool(t("转发", "Forward"), Forward, () => newLetter(true), undefined, !!files)}
+          {schedule.action}
           {tool(
             m.unread ? t("标为已读", "Mark as read") : t("标为未读", "Mark as unread"),
             m.unread ? MailOpen : Mail,
@@ -365,7 +379,11 @@ export function Reader({
                 <>
                   {moves.move && item(FolderInput, t("移动到文件夹…", "Move to folder…"), move)}
                   {moves.promotions &&
-                    item(Megaphone, t("归入广告邮件", "Move to Promotions"), () => act("promotions"))}
+                    item(
+                      Megaphone,
+                      t(session.account.gmailCategories ? "归入推广" : "归入广告邮件", "Move to Promotions"),
+                      () => act("promotions"),
+                    )}
                   {moves.subscriptions &&
                     item(Rss, t("归入订阅", "Move to Subscriptions"), () => act("subscriptions"))}
                   {moves.inbox && item(Undo2, t("移回收件箱", "Move to Inbox"), () => act("inbox"))}
@@ -392,6 +410,15 @@ export function Reader({
         </div>
       </div>
       {error && !dialog && <p role="alert">{error}</p>}
+      {citation && !citation.source && (
+        <div className="summary-return">
+          <Button variant="ghost" size="sm" onClick={backToSummary}>
+            <ArrowLeft size={14} />
+            {t("返回摘要", "Back to summary")}
+          </Button>
+          <bdi>{citation.phrase}</bdi>
+        </div>
+      )}
       <section className="reader-scroll" aria-label={subject} tabIndex={0}>
         <Surface className="reading">
           <div className="reading-head">
@@ -439,7 +466,12 @@ export function Reader({
             <div className="reader-meta">
               <time dateTime={m.date}>{date}</time>
               {formatted && body && (
-                <button onClick={() => setPlain(!plain)}>
+                <button
+                  onClick={() => {
+                    setCitation(undefined)
+                    setPlain(!plain)
+                  }}
+                >
                   {plain ? t("查看排版", "Show formatted") : t("查看纯文本", "Show plain text")}
                 </button>
               )}
@@ -471,8 +503,17 @@ export function Reader({
               )}
             </dl>
           )}
+          {schedule.banner}
           <hr />
-          {summary && <ReaderSummary key={summaryVersion} text={summary} reveal={summaryVersion > 0} />}
+          {summary && (
+            <ReaderSummary
+              key={summaryVersion}
+              summary={summary}
+              reveal={summaryVersion > 0}
+              onSource={showSource}
+              disabled={busy}
+            />
+          )}
           {!preview && translation && (
             <div className="translated">
               <div>
@@ -494,7 +535,14 @@ export function Reader({
           {preview ? (
             <ReaderPreview {...preview} text={m.preview} />
           ) : (
-            <ReaderBody rich={rich} text={body} desktop={session.state.desktop} onError={setError} />
+            <ReaderBody
+              rich={rich}
+              text={body}
+              desktop={session.state.desktop}
+              onError={setError}
+              highlight={citation?.source ? undefined : citation}
+              onPlain={setPlain}
+            />
           )}
           {!preview && m.warning && <p role="alert">{feedback(m.warning, en)}</p>}
           {files && (
@@ -526,16 +574,31 @@ export function Reader({
           )}
         </Surface>
       </section>
+      {citation?.source && (
+        <SourceMail
+          source={citation.source}
+          quote={citation.quote}
+          session={session}
+          close={() => {
+            // A citation in the assistant preview has already lost its trigger.
+            if (!citation.trigger.isConnected) return backToSummary()
+            setCitation(undefined)
+            requestAnimationFrame(() => citation.trigger.focus({ preventScroll: true }))
+          }}
+        />
+      )}
+      {schedule.editor}
       {dialog === "ai" && (
         <ReaderAI
           subject={subject}
-          body={m.body}
+          message={m}
           model={model}
-          summary={summary}
-          onSummary={(text) => {
-            onSummary(text)
+          query={query}
+          onSource={showSource}
+          onSummary={(result) => {
+            onSummary(result)
             setDialog(undefined)
-            setSummaryVersion((version) => version + 1)
+            backToSummary()
           }}
           configure={configure}
           close={() => setDialog(undefined)}

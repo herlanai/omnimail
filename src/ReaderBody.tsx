@@ -1,8 +1,9 @@
-import { useMemo } from "react"
+import { useLayoutEffect, useMemo, useRef } from "react"
 import { useLocale } from "./locale"
 import { applyReaderStyles } from "./reader-styles"
 import { appendLinks, bindReaderLinks, readerLink } from "./reader-links"
 import { call, getError } from "./api"
+import { clearQuote, highlightQuote } from "./reader-highlight"
 import "./reader-html.css"
 
 const tags = new Set(
@@ -237,18 +238,24 @@ export function ReaderBody({
   text,
   desktop,
   onError,
+  highlight,
+  onPlain,
 }: {
   rich: DocumentFragment | null
   text: string
   desktop: boolean
   onError: (message: string) => void
+  highlight?: { quote: string }
+  onPlain: (plain: boolean) => void
 }) {
-  const { t } = useLocale()
+  const { t, en } = useLocale()
+  const article = useRef<HTMLElement | null>(null)
   const fallback = text || t("（没有可显示的纯文本内容）", "(No plain text to display)")
   const mount = useMemo(() => {
     const fragment = rich || plainBody(fallback)
     return (el: HTMLElement | null) => {
       if (!el) return
+      article.current = el
       el.replaceChildren(fragment.cloneNode(true))
       return bindReaderLinks(
         el,
@@ -261,6 +268,21 @@ export function ReaderBody({
       )
     }
   }, [rich, fallback, desktop, onError])
+  useLayoutEffect(() => {
+    const el = article.current
+    if (!el || !highlight) return
+    // Wait for the assistant dialog to restore focus before moving to the quote.
+    const frame = requestAnimationFrame(() => {
+      if (highlightQuote(el, highlight.quote)) return
+      if (rich) onPlain(true)
+      else
+        onError(en ? "Couldn’t locate the exact passage in this message." : "无法在这封邮件中准确定位原文。")
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      clearQuote(el)
+    }
+  }, [highlight, mount, rich, en, onPlain, onError])
   return (
     <article
       ref={mount}
