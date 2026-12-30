@@ -119,13 +119,8 @@ export function previewWindow(
   const style = doc.createElement("style")
   style.textContent = `
     ${readerHTML}
-    img,table{max-width:100%;height:auto}
-    .reader-table{overflow-x:auto;overflow-wrap:break-word}
-    .reader-reflow a{color:inherit;text-underline-offset:3px}
-    .reader-reflow table:not(.reader-layout){border-collapse:collapse}
-    .reader-reflow :is(th,td):not(.reader-layout-cell){border:1px solid #8885;padding:5px 10px}
-    .reader-reflow blockquote{margin:1em 0;border-left:3px solid #8885;padding-left:1em}
-    pre{white-space:pre-wrap}
+    .reader-body{color-scheme:${dark ? "dark" : "light"};--ce-muted:light-dark(#686661,#bcbab4);
+      --ce-well:light-dark(#f4f4f4,#343434);--ce-line:light-dark(#47392623,#ffffff26)}
     .summary{margin:0 0 20px;padding:12px 16px;border:1px solid #987bc42b;background:#987bc414;border-radius:16px;font-size:14px}
     .summary summary{font-weight:600;color:${dark ? "#c9b5f3" : "#705499"};cursor:pointer}
     .summary p{white-space:pre-wrap;margin:6px 0 0}
@@ -145,8 +140,8 @@ export function previewWindow(
     card.append(label, content)
     doc.body.append(card)
   }
-  if (rich) text.className = "reader-body reader-formatted"
-  else text.style.whiteSpace = "pre-wrap"
+  text.className = rich ? "reader-body reader-formatted" : "reader-body reader-prose"
+  if (!rich) text.style.whiteSpace = "pre-wrap"
   text.append(doc.importNode(rich || plainBody(m.body || m.preview), true))
   bindReaderLinks(text)
   doc.body.append(text)

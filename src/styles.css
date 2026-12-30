@@ -505,7 +505,7 @@ button.show-drawer,
   filter: blur(8px);
   border-radius: 50%;
 }
-h1 {
+h1:where(:not(.reader-body *)) {
   font-size: clamp(28px, 2.55vw, 38px);
   font-weight: 630;
   letter-spacing: -0.045em;
@@ -752,7 +752,7 @@ button.submit svg.lucide {
   border-radius: 16px;
   background: color-mix(in srgb, var(--paper) 58%, light-dark(#fff, #252423));
 }
-dl {
+dl:where(:not(.reader-body *)) {
   display: grid;
   grid-template-columns: 50px minmax(0, 1fr);
   gap: 9px 10px;
@@ -761,20 +761,20 @@ dl {
   font-size: 14px;
   font-weight: 430;
 }
-dt {
+dt:where(:not(.reader-body *)) {
   color: var(--ce-muted);
   font-size: 13px;
 }
-dd {
+dd:where(:not(.reader-body *)) {
   margin: 0;
   overflow-wrap: anywhere;
 }
-dd b {
+dd:where(:not(.reader-body *)) b {
   font-size: 15px;
   font-weight: 600;
 }
 .stationery hr,
-.reading hr {
+.reading hr:where(:not(.reader-body *)) {
   margin: 17px 0;
 }
 .message-body {

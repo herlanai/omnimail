@@ -69,6 +69,7 @@ for (const dark of [false, true]) {
     const article = page.getByRole("article", { name: "邮件正文" })
     const heading = article.locator("h1")
     await expect(heading).toHaveText(headline)
+    await expect(heading).toHaveCSS("text-indent", "0px")
     expect((await article.textContent())?.split(intro)).toHaveLength(2)
     await expect(article).not.toContainText("Hidden text")
     await expect(article.locator("table.reader-layout")).toHaveCount(4)

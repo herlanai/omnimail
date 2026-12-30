@@ -74,9 +74,9 @@ export function applyReaderStyles(node: HTMLElement, el: HTMLElement) {
       const value = src[key]
       if (value === "auto" && property === "margin") dest[key] = value
       if (!/^\d{1,2}(?:\.\d+)?px$/.test(value)) continue
-      // Keep the original spacing in a wide pane. Only shrink horizontal
-      // gutters when a chain of wrappers would crowd out the message.
-      if (horizontal && stacked) dest[key] = `min(${value}, max(0.6cqi, 50cqi - 310px))`
+      // Two nested table/cell pairs share the gutter outside a 620px column.
+      // Giving each wrapper the full gutter would compound the inset.
+      if (horizontal && stacked) dest[key] = `min(${value}, max(0.6cqi, (50cqi - 310px) / 4))`
       else if (horizontal && (node.localName === "div" || node.localName === "td"))
         dest[key] = `min(${value}, max(4.5cqi, 50cqi - 160px))`
       else dest[key] = value

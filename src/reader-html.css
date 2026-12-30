@@ -1,4 +1,78 @@
 /* Shared by the split reader and the browser's separate reading window. */
+.reader-body {
+  display: flow-root;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+:is(.reader-body:not(.reader-formatted), .reader-reflow) a {
+  color: light-dark(#396a96, #a6cae8);
+  text-underline-offset: 3px;
+}
+.reader-prose :is(p, ul, ol, pre, blockquote, dl, figure, .reader-table) {
+  margin: 0 0 1em;
+}
+.reader-prose :is(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.42;
+  margin: 1.15rem 0 0.6rem;
+  font-size: 1.05em;
+  font-weight: 600;
+}
+.reader-prose h1 {
+  font-size: 1.35em;
+}
+.reader-prose h2 {
+  font-size: 1.18em;
+}
+.reader-prose :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+.reader-prose :is(li, td:not(.reader-layout-cell), th:not(.reader-layout-cell)) p {
+  margin: 0;
+}
+.reader-prose blockquote,
+.reader-original > blockquote:not([style]) {
+  padding-inline-start: 1em;
+  border-inline-start: 3px solid color-mix(in srgb, var(--ce-muted) 35%, transparent);
+  color: var(--ce-muted);
+}
+.reader-prose pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 14px 16px;
+  background: var(--ce-well);
+  border-radius: 13px;
+  font:
+    13px/1.7 ui-monospace,
+    monospace;
+}
+.reader-body img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+.reader-reflow table:not(.reader-layout) {
+  max-width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.reader-reflow :is(td, th):not(.reader-layout-cell) {
+  border: 1px solid var(--ce-line);
+  min-width: 5.5em;
+  padding: 6px 12px;
+  vertical-align: top;
+}
+.reader-reflow th:not(.reader-layout-cell) {
+  background: var(--ce-well);
+  font-weight: 600;
+}
+.reader-prose > :first-child,
+.reader-prose :is(div, blockquote, article, header) > :first-child {
+  margin-top: 0;
+}
+.reader-prose :last-child {
+  margin-bottom: 0;
+}
+
 .reader-body.reader-formatted {
   container-type: inline-size;
   min-width: 0;
@@ -30,8 +104,22 @@
   line-height: 1.5;
   display: flow-root;
 }
-.reader-original :is(p, h1, h2, h3, h4, h5, h6, hr) {
+.reader-original :where(p, h1, h2, h3, h4, h5, h6, hr) {
   margin: revert;
+}
+.reader-original > p:first-child {
+  margin-top: 0;
+}
+.reader-original.reader-prose {
+  line-height: 1.8;
+}
+.reader-original:not(.reader-prose) > blockquote:not([style]) {
+  margin-inline: 0;
+}
+/* Space simple data cells without changing a sender's table design. */
+.reader-original > .reader-table > table:not([style], :has([style], table)) :is(td, th) {
+  padding: 6px 10px;
+  text-align: start;
 }
 .reader-original hr {
   border: revert;
@@ -80,6 +168,7 @@
   max-width: 100%;
   overflow-x: auto;
   overflow-wrap: break-word;
+  scrollbar-width: thin;
 }
 
 .reader-reflow .reader-layout :is(h1, h2, h3, h4, h5, h6) {
@@ -98,7 +187,7 @@
 
 /* Reflow only presentation tables. A nested data table stays a grid. */
 .reader-reflow {
-  line-height: 1.75;
+  line-height: 1.8;
 }
 
 .reader-reflow

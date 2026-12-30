@@ -210,6 +210,9 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
   // its own colors. Do not invert one half of a foreground/background pair.
   const paper = document.createElement("div")
   paper.className = reflow ? "reader-reflow" : "reader-original"
+  // Use the same defaults as plain text for basic HTML. A styled message
+  // or a newsletter with layout tables keeps the sender's own typography.
+  if (reflow || !fragment.querySelector("[style], .reader-layout")) paper.classList.add("reader-prose")
   if (!reflow && dark && fragment.querySelector('[style*="color:"]')) paper.classList.add("reader-paper")
   paper.append(fragment)
   fragment.append(paper)
@@ -287,7 +290,7 @@ export function ReaderBody({
     <article
       ref={mount}
       aria-label={t("邮件正文", "Message body")}
-      className={"message-body reader-body" + (rich ? " reader-formatted" : "")}
+      className={"message-body reader-body " + (rich ? "reader-formatted" : "reader-prose")}
     />
   )
 }

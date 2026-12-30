@@ -554,7 +554,7 @@ header > h1 { flex:1; min-width:0; font-size:clamp(20px,3vw,25px); letter-spacin
 article > dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:5px 18px; margin:24px 0; color:var(--muted); font-size:13px }
 article > dl > dd { margin:0; color:var(--ink); unicode-bidi:plaintext }
 article > hr { margin:0; border:0; height:1px; background:var(--line); box-shadow:0 1px var(--edge) }
-.message { margin:26px 0 0; font-size:16px; line-height:1.85; white-space:pre-wrap; unicode-bidi:plaintext; tab-size:4 }
+.message { margin:26px 0 0; font-size:16px; line-height:1.8; white-space:pre-wrap; unicode-bidi:plaintext; tab-size:4 }
 .formatted { margin-top:26px; overflow:auto; font-size:16px; line-height:1.5; unicode-bidi:isolate }
 .formatted:has([style*="color:"]) { color-scheme:light; color:#202124; background:#fff }
 .formatted :is(table,div,figure,img) { max-width:100% }
@@ -567,13 +567,25 @@ article > hr { margin:0; border:0; height:1px; background:var(--line); box-shado
 .formatted :is(td,th) { overflow-wrap:anywhere }
 .formatted img { height:auto }
 .formatted pre { white-space:pre-wrap }
-.reflow { line-height:1.75; color:var(--ink) }
-.reflow :is(h1,h2,h3,h4,h5,h6) { font-size:1.05em; line-height:1.4; margin:1em 0 .5em }
+.formatted > p:first-child { margin-top:0 }
+/* Restrict the reading defaults to unstyled mail and explicit reflow. */
+.formatted:not(:has([style],table[role="presentation"],table table)),
+.reflow { line-height:1.8 }
+.formatted:not(:has([style],table[role="presentation"],table table)) :is(h1,h2,h3),
+.reflow :is(h1,h2,h3,h4,h5,h6) { font-size:1.05em; line-height:1.4; font-weight:600; margin:1em 0 .5em }
+.formatted:not(:has([style],table[role="presentation"],table table)) h1,
 .reflow h1 { font-size:1.35em }
+.formatted:not(:has([style],table[role="presentation"],table table)) h2,
 .reflow h2 { font-size:1.18em }
-.reflow :is(p,ul,ol,figure,pre,blockquote) { margin:0 0 .9em }
+.formatted:not(:has([style],table[role="presentation"],table table)) > :first-child,
+.reflow > :first-child { margin-top:0 }
+.formatted:not(:has([style],table[role="presentation"],table table)) blockquote,
+.reflow blockquote { margin:0 0 1em; padding-inline-start:1em; border-inline-start:3px solid var(--line); color:var(--muted) }
+.formatted:not(.reflow):not(:has([style],table[role="presentation"],table table))
+  :is(table[role="table"],table:has(th,thead,caption,tr + tr > td + td)) > * > tr > :is(td,th) {
+  padding:6px 10px; text-align:start }
+.reflow :is(p,ul,ol,figure,pre) { margin:0 0 1em }
 .reflow :is(ul,ol) { padding-inline-start:1.5em }
-.reflow blockquote { padding-inline-start:1em; border-inline-start:3px solid var(--line); color:var(--muted) }
 .reflow :is(center,th) { text-align:start }
 .reflow mark { background:none; color:inherit; font-weight:600 }
 .reflow table { border-collapse:collapse }
