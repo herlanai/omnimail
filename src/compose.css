@@ -119,15 +119,11 @@
   font-size: 13px;
   padding: 0 4px;
 }
-.picker-owner,
 .recipient-picker .actions > span,
 .picker-list small,
 .picker-list label > span > bdi {
   font-size: 12px;
   color: var(--ce-muted);
-}
-.picker-owner {
-  margin-top: -9px;
 }
 .picker-list.ce-panel {
   min-width: 0;
@@ -179,7 +175,6 @@
 .picker-list label > small {
   max-width: 30%;
 }
-.picker-owner,
 .picker-list :is(bdi, small) {
   white-space: nowrap;
   overflow: hidden;

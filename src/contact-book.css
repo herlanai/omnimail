@@ -18,7 +18,6 @@
   flex-direction: column;
   gap: 14px;
 }
-.book-owner,
 .book-search,
 .book-filters,
 .book-person,
@@ -29,13 +28,6 @@
   align-items: center;
   gap: 10px;
 }
-.book-owner {
-  padding-inline: 7px;
-  font-size: 13px;
-  color: var(--dim);
-  font-weight: 520;
-}
-.book-owner bdi,
 .book-label strong,
 .book-label bdi,
 .book-person small {
@@ -197,9 +189,7 @@
   text-align: center;
   user-select: text;
 }
-.book-profile small,
-.contact-create .ce-modal-body > bdi,
-.book-edit bdi {
+.book-profile small {
   color: var(--ce-muted);
   font-size: 13px;
 }
@@ -263,10 +253,6 @@
 }
 .contact-create.ce-modal {
   width: min(470px, 94vw);
-}
-.contact-create .ce-modal-body > bdi {
-  overflow-wrap: anywhere;
-  margin-top: -10px;
 }
 .book-edit .book-fields {
   margin-top: 24px;

@@ -7,7 +7,6 @@ import {
   Input,
   SearchInput,
   SegmentedControl,
-  Spinner,
   Switch,
 } from "@openvibekit/ceraui"
 import {
@@ -26,15 +25,15 @@ import {
   Trash2,
 } from "lucide-react"
 import { call, getError, type Session } from "./api"
-import { filterContacts, useContacts, type Contact } from "./contacts"
+import { contactList, filterContacts, type Contact } from "./contacts"
 import { useLocale } from "./locale"
 import { ContactAvatar } from "./ContactAvatar"
 import "./contact-book.css"
 
 type Props = {
   session: Session
-  owner: string
-  sender?: Pick<Contact, "name" | "email">
+  initialAddress?: string
+  addSender?: Pick<Contact, "name" | "email">
   close: () => void
   write: (address: string) => void
 }
@@ -169,13 +168,12 @@ function Profile({
 
 type Edit = { draft: Contact; original?: Contact }
 
-export default function ContactBook({ session, owner, sender, close, write }: Props) {
+export default function ContactBook({ session, initialAddress, addSender, close, write }: Props) {
   const { t } = useLocale()
-  const book = useContacts(session, owner)
-  const { contacts } = book
+  const contacts = contactList(session.state)
   const [query, setQuery] = useState("")
-  const [selection, setSelection] = useState(sender?.email)
-  const [showDetail, setShowDetail] = useState(!!sender)
+  const [selection, setSelection] = useState(initialAddress)
+  const [showDetail, setShowDetail] = useState(!!initialAddress)
   const [group, setGroup] = useState("")
   const [favorites, setFavorites] = useState(false)
   const [editing, setEditing] = useState<Edit>()
@@ -196,15 +194,8 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
   )
   const selected = shown.find((p) => p.email.toLowerCase() === selection?.toLowerCase()) ?? shown[0]
   const favoriteCount = contacts.filter((p) => p.favorite).length
-  // Incoming mail only pre-fills a form. Check the actual mailbox before
-  // offering to add the sender, including when opened from a notification.
-  const addSender =
-    sender &&
-    !book.loading &&
-    !book.error &&
-    !contacts.some((p) => p.email.toLowerCase() === sender.email.toLowerCase())
   const editor: Edit | undefined =
-    editing ?? (addSender ? { draft: { ...sender, example: false } } : undefined)
+    editing ?? (addSender ? { draft: { ...addSender, example: false } } : undefined)
   const draft = editor?.draft
   const resetFilters = () => {
     setGroup("")
@@ -241,7 +232,6 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
     try {
       const { name, email, company, phone, group, favorite } = next
       await call("contact.update", {
-        owner,
         name,
         email,
         company,
@@ -359,7 +349,6 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
         if (!open) back()
       }}
     >
-      <bdi dir="ltr">{owner}</bdi>
       {form}
     </Dialog>
   )
@@ -368,12 +357,6 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
   return (
     <section className="contact-book" aria-label={title} data-detail={showDetail && !!(selected || draft)}>
       <div className="book-list" inert={!!editor?.original || saving}>
-        <div className="book-owner">
-          <BookUser size={17} />
-          <bdi dir="ltr" title={owner}>
-            {owner}
-          </bdi>
-        </div>
         <div className="book-search">
           <SearchInput
             autoComplete="off"
@@ -387,7 +370,7 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
             variant="primary"
             aria-label={t("新建联系人", "New contact")}
             title={t("新建联系人", "New contact")}
-            disabled={saving || book.loading || !!book.error}
+            disabled={saving}
             onClick={() => {
               setError("")
               setEditing({ draft: { name: "", email: "", group, favorite: favorites, example: false } })
@@ -434,16 +417,7 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
         </div>
 
         <div className="book-results" key={JSON.stringify([query, group, favorites])}>
-          {book.loading ? (
-            <Spinner />
-          ) : book.error ? (
-            <div role="alert">
-              {book.error}{" "}
-              <Button size="sm" onClick={book.reload}>
-                {t("重试", "Retry")}
-              </Button>
-            </div>
-          ) : shown.length ? (
+          {shown.length ? (
             <ul>
               {shown.map((p) => (
                 <li key={p.email}>
@@ -499,7 +473,6 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
         {editor?.original ? (
           <div className="book-edit">
             <h2>{t("编辑联系人", "Edit contact")}</h2>
-            <bdi dir="ltr">{owner}</bdi>
             {form}
           </div>
         ) : selected ? (
@@ -530,7 +503,7 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
                   size="sm"
                   onClick={() => {
                     setError("")
-                    book.reload()
+                    void session.refresh()
                   }}
                 >
                   {t("刷新", "Refresh")}
@@ -556,11 +529,11 @@ export default function ContactBook({ session, owner, sender, close, write }: Pr
           }}
         >
           <p>
-            {t("将从当前通讯录删除 ", "Remove ")}
+            {t("将从共享通讯录删除 ", "Remove ")}
             <strong dir="auto">{deleting.name}</strong> <bdi>({deleting.email})</bdi>
             {t(
-              "。已有邮件和草稿会保留。",
-              " from this account’s contacts? Existing mail and drafts will be kept.",
+              "，所有邮箱都将不再显示此联系人。已有邮件和草稿会保留。",
+              " from contacts for all accounts? Existing mail and drafts will be kept.",
             )}
           </p>
           {error && <div role="alert">{error}</div>}

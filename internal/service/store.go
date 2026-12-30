@@ -96,7 +96,7 @@ type Snapshot struct {
 
 type store struct {
 	Secrets     map[string]string
-	Contacts    map[string][]Contact
+	AddressBook []Contact
 	Accounts    []Account
 	Servers     map[string]mailbox.Account
 	CacheIDs    map[string]string
@@ -153,6 +153,7 @@ func (s *Service) Open(dir string, desktop bool) error {
 	s.dir, s.desktop, s.accountsChanged = dir, desktop, make(chan struct{}, 1)
 	var old struct {
 		*store
+		Contacts   map[string][]Contact // Before the address book was shared.
 		Messages   map[string][]mailbox.Message
 		AccountSet string
 	}
@@ -179,13 +180,15 @@ func (s *Service) Open(dir string, desktop bool) error {
 	if len(s.data.Accounts) == 0 || s.data.Servers == nil || old.Messages == nil && s.data.CacheIDs == nil {
 		return errors.New("无效的邮箱配置")
 	}
+	if len(old.Contacts) > 0 {
+		s.data.mergeContacts(old.Contacts)
+	}
 	if err := s.initMail(old.Messages); err != nil {
 		return err
 	}
-	// Pre-SQLite mail migration publishes the workspace in initMail. The
-	// intermediate layout already had mail databases but still used JSON
-	// for the accounts, so it needs only the configuration migration.
-	if old.Messages == nil && old.AccountSet == "" {
+	// Pre-SQLite mail migration already publishes the workspace in initMail.
+	// Otherwise publish the account/contact migrations together, atomically.
+	if old.Messages == nil && (old.AccountSet == "" || len(old.Contacts) > 0) {
 		if err := s.saveWorkspace(s.data); err != nil {
 			return err
 		}
@@ -298,7 +301,7 @@ func (s *Service) State(_ context.Context, _ struct{}) Snapshot {
 		d.countMessages(&out.Accounts[i])
 	}
 	selected, _ := d.account(out.Prefs.Email)
-	out.Contacts = d.contactBook(selected)
+	out.Contacts = d.contactBook()
 	// Keep the boot payload independent of the size of old messages.
 	for _, chat := range d.Chats {
 		// Don't mix demonstration history into a connected mailbox.

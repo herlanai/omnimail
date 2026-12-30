@@ -39,6 +39,7 @@ import {
 import { call, getError, type Letter, type Message, type Session } from "./api"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
+import { hasContact } from "./contacts"
 import { destinations, messageLetter, type MailAction } from "./mail-actions"
 import type { Folder } from "./folders"
 import { MenuItem } from "./ContextMenu"
@@ -220,9 +221,7 @@ export function Reader({
   const isDraft = folder === "drafts"
   const toSelf = m.from.toLowerCase() === email.toLowerCase()
   const outgoing = folder === "sent" || isDraft || toSelf
-  const savedSender =
-    session.state.prefs.email === email &&
-    session.state.contacts?.some((p) => p.email.toLowerCase() === m.from.toLowerCase())
+  const savedSender = hasContact(session.state, m.from)
   const senderAction = savedSender ? t("查看联系人", "View contact") : t("添加到通讯录", "Add to contacts")
   const model = session.state.model.name
   const demo = local && !model && target === "en" ? demoEnglish[m.id] : undefined

@@ -24,7 +24,7 @@ To specify the sender and subject in the same request, try this in a new chat.
 
 Ask for a revision such as “Make it more formal” or “Make it shorter.” Select **Saved to Drafts** to find the latest version. Use **⌘ N** to start a new chat and **⌘ K** to search recent chats.
 
-- Use **+** to enter an address. Add a name to save the contact in the current account's local address book. If a name matches multiple contacts or OmniMail can't identify the sender, provide the email address.
+- Use **+** to enter an address. Add a name to save the contact in the shared local address book. If a name matches multiple contacts or OmniMail can't identify the sender, provide the email address.
 - Switching the sending account saves a new copy in that account and keeps the original draft. Deleting a chat leaves its draft in the mailbox.
 - Choose Ivory, Celadon, Mist, Rose, or Lilac under **Settings → Mail accounts → Theme color**. The moon and sun buttons in the top bar switch between light and dark modes. [Preview Celadon in dark mode](docs/en/celadon.png).
 
@@ -34,9 +34,11 @@ Ask for a revision such as “Make it more formal” or “Make it shorter.” S
 
 Select **Contacts** next to the calendar in the top bar. Search the list on the left by name, email, company, phone or group. On the right, view and edit a contact, mark a favorite or start a new message. Select **+** beside search to open the new contact dialog. Choose or type a group when creating or editing a contact. Deleting a contact keeps existing messages and drafts.
 
-In chat, type `@` or `＠` to search the current sender’s contacts. Click a result or use ↑ ↓ and Enter or Tab to insert its email address at the cursor. Esc dismisses suggestions.
+All mailboxes in this workspace share one local address book. Switching or removing a mailbox keeps your contacts. On upgrade, OmniMail merges existing entries by email address, retaining favorites and filling in missing details. When values conflict, the selected mailbox takes precedence. People with the same name and different addresses stay separate. Built-in examples appear only in demo mode.
 
-Each mailbox has its own local address book. **Add to contacts** beside a sender opens a form for review. Only **Save** adds the sender. In the editor, **Choose recipients from contacts** uses the current sender’s address book. Select multiple people for **To**, **Cc** or **Bcc**. Addresses already in any of those fields are skipped. Demo contacts are read-only.
+In chat, type `@` or `＠` to search contacts. Click a result or use ↑ ↓ and Enter or Tab to insert its email address at the cursor. Esc dismisses suggestions.
+
+**Add to contacts** beside a sender opens a form for review. Only **Save** adds the sender. In the editor, use **Choose recipients from contacts** to select multiple people for **To**, **Cc** or **Bcc**. Addresses already in any of those fields are skipped. Demo contacts are read-only.
 
 ## Compose and send
 
@@ -150,6 +152,8 @@ Click a macOS notification to open the message in a separate reader, or click th
 ## Calendar and mail
 
 Select the calendar icon in the top bar to open the current account’s [calendar](docs/en/calendar.png). Switch between week and month views. Dots mark days with events. Pick a date and select **+** to add an event, including all-day and multi-day plans. Select an event to edit its time, location or notes, or to delete it.
+
+Select the start or end date to open the calendar inside the event dialog. Enter hours and minutes separately, click the arrows beside each value or use the Up and Down keys. For events that cross midnight, check the end date before saving.
 
 When you open a message, OmniMail checks its subject, body and calendar invitations (.ics) on this Mac. Choose **Add event** on a suggestion to review the details, then save to confirm. You can also dismiss the suggestion or use **Add to calendar** in the reading toolbar to enter the details yourself.
 

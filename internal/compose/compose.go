@@ -23,12 +23,11 @@ type Draft struct {
 }
 
 type Request struct {
-	Text        string                       `json:"text"`
-	Accounts    []Address                    `json:"accounts"`
-	Contacts    []Address                    `json:"contacts"`
-	AddressBook func(email string) []Address `json:"-"`
-	Selected    string                       `json:"selected"` // Email selected in the composer.
-	Current     *Draft                       `json:"current"`
+	Text     string    `json:"text"`
+	Accounts []Address `json:"accounts"`
+	Contacts []Address `json:"contacts"`
+	Selected string    `json:"selected"` // Email selected in the composer.
+	Current  *Draft    `json:"current"`
 }
 
 type Result struct {

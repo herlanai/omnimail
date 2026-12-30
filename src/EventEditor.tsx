@@ -1,5 +1,15 @@
-import { useState } from "react"
-import { Button, Dialog, Field, IconButton, Input, Switch, Textarea } from "@openvibekit/ceraui"
+import { useRef, useState } from "react"
+import {
+  Button,
+  DatePicker,
+  Dialog,
+  Field,
+  IconButton,
+  Input,
+  Switch,
+  Textarea,
+  TimePicker,
+} from "@openvibekit/ceraui"
 import { Mail, MailX, MapPin, Trash2 } from "lucide-react"
 import { call, getError, type Schedule } from "./api"
 import { defaultTimes, oneHourLater } from "./calendar-dates"
@@ -25,7 +35,9 @@ export default function EventEditor({
   changed: (saved?: Schedule) => void
   openMail?: () => void
 }) {
-  const { t } = useLocale()
+  const { t, en } = useLocale()
+  const locale = en ? "en-US" : "zh-CN"
+  const dates = useRef<HTMLDivElement>(null)
   const [event, setEvent] = useState(initial)
   const [allDay, setAllDay] = useState(!initial.start)
   const [deleting, setDeleting] = useState(false)
@@ -40,6 +52,14 @@ export default function EventEditor({
   function moveStart(value: string) {
     const adjust = date && value && date === endDate && (start === "" || end <= value)
     update({ start: value, ...(adjust ? oneHourLater(date, value) : {}) })
+  }
+  function timeField(label: string, value: string, change: (value: string) => void) {
+    return (
+      <div className="ce-field">
+        <span>{label}</span>
+        <TimePicker label={label} locale={locale} value={value} onValueChange={change} />
+      </div>
+    )
   }
   async function submit() {
     if (busy) return
@@ -81,7 +101,14 @@ export default function EventEditor({
       }
       closeLabel={t("关闭", "Close")}
       onOpenChange={(open) => {
-        if (!open && !busy) close()
+        if (open || busy) return
+        const picker = dates.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')
+        if (picker) {
+          picker.click()
+          picker.focus()
+          return
+        }
+        close()
       }}
     >
       {deleting ? (
@@ -139,10 +166,12 @@ export default function EventEditor({
             </label>
             <small>{t("本地时间", "Local time")}</small>
           </div>
-          <div className="event-dates">
+          <div ref={dates} className="event-dates ce-cal-settings" data-all-day={allDay}>
             <Field label={t("开始日期", "Start date")}>
-              <Input
-                type="date"
+              <DatePicker
+                panelContainer={dates}
+                lang={locale}
+                aria-label={t("开始日期", "Start date")}
                 required
                 min="0001-01-01"
                 max="9999-12-31"
@@ -155,14 +184,12 @@ export default function EventEditor({
                 }
               />
             </Field>
-            {!allDay && (
-              <Field label={t("开始时间", "Start time")}>
-                <Input type="time" required value={start} onValueChange={moveStart} />
-              </Field>
-            )}
+            {!allDay && timeField(t("开始时间", "Start time"), start, moveStart)}
             <Field label={t("结束日期", "End date")}>
-              <Input
-                type="date"
+              <DatePicker
+                panelContainer={dates}
+                lang={locale}
+                aria-label={t("结束日期", "End date")}
                 required
                 min={date}
                 max="9999-12-31"
@@ -170,11 +197,7 @@ export default function EventEditor({
                 onValueChange={(endDate) => update({ endDate })}
               />
             </Field>
-            {!allDay && (
-              <Field label={t("结束时间", "End time")}>
-                <Input type="time" required value={end} onValueChange={(end) => update({ end })} />
-              </Field>
-            )}
+            {!allDay && timeField(t("结束时间", "End time"), end, (end) => update({ end }))}
           </div>
           {invalidRange ? (
             <div role="alert">{t("结束时间须晚于开始时间。", "End must be after start.")}</div>

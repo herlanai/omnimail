@@ -19,7 +19,7 @@ import { getError, writeLetter, type Session, type Letter } from "./api"
 import { useLocale } from "./locale"
 import { Sender } from "./shared"
 import { feedback } from "./feedback"
-import { useContacts } from "./contacts"
+import { contactList } from "./contacts"
 import { ContactPicker } from "./ContactPicker"
 import type { Submission } from "./Outbox"
 import "./compose.css"
@@ -116,7 +116,7 @@ export default function ComposePane({
   const fileInput = useRef<HTMLInputElement>(null)
   const to = useRef<HTMLInputElement>(null)
   const account = session.state.accounts?.find((a) => a.email === draft.from)
-  const directory = useContacts(session, draft.from)
+  const contacts = contactList(session.state)
   const chooseContacts = t("从通讯录选择收件人", "Choose recipients from contacts")
   const files = draft.attachments ?? []
   const busy = !!working
@@ -369,7 +369,7 @@ export default function ComposePane({
           />
           {account && (
             <datalist id="recipients">
-              {directory.contacts.map((c) => (
+              {contacts.map((c) => (
                 <option key={c.email} value={c.email}>
                   {c.name}
                 </option>
@@ -511,9 +511,8 @@ export default function ComposePane({
       </p>
       {picking && active && account && (
         <ContactPicker
-          key={draft.from}
           title={chooseContacts}
-          directory={directory}
+          contacts={contacts}
           draft={draft}
           close={() => setPicking(false)}
           add={(field, value) => {

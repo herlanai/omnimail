@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react"
-import { Button, Checkbox, Dialog, Input, SegmentedControl, Spinner, Surface } from "@openvibekit/ceraui"
+import { Button, Checkbox, Dialog, Input, SegmentedControl, Surface } from "@openvibekit/ceraui"
 import { Search, Star } from "lucide-react"
 import type { Letter } from "./api"
-import { filterContacts, type Contact, type useContacts } from "./contacts"
+import { filterContacts, type Contact } from "./contacts"
 import { useLocale } from "./locale"
 
 const fields = ["to", "cc", "bcc"] as const
@@ -23,19 +23,18 @@ function recipients(draft: Letter) {
 
 export function ContactPicker({
   title,
-  directory,
+  contacts,
   draft,
   close,
   add,
 }: {
   title: string
-  directory: ReturnType<typeof useContacts>
+  contacts: Contact[]
   draft: Letter
   close: () => void
   add: (field: Field, value: string) => void
 }) {
   const { t } = useLocale()
-  const { contacts, loading, error, reload } = directory
   const [field, setField] = useState<Field>("to")
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState(new Set<string>())
@@ -67,7 +66,6 @@ export function ContactPicker({
         if (!open) close()
       }}
     >
-      <bdi className="picker-owner">{draft.from}</bdi>
       <SegmentedControl
         aria-label={t("添加到", "Add to")}
         items={fields.map((value) => ({ value, label: labels[value] }))}
@@ -83,24 +81,12 @@ export function ContactPicker({
         value={query}
         onValueChange={setQuery}
       />
-      <Surface className="picker-list" finish="inset" aria-busy={loading}>
-        {loading ? (
-          <div className="picker-status" role="status">
-            <Spinner />
-            {t("正在加载联系人…", "Loading contacts…")}
-          </div>
-        ) : error ? (
-          <div className="picker-status">
-            <p role="alert">{error}</p>
-            <Button size="sm" onClick={reload}>
-              {t("重试", "Retry")}
-            </Button>
-          </div>
-        ) : !matches.length ? (
+      <Surface className="picker-list" finish="inset">
+        {!matches.length ? (
           <p className="picker-status" role="status">
             {contacts.length
               ? t("没有匹配的联系人", "No matching contacts")
-              : t("此邮箱暂无联系人", "No contacts in this account")}
+              : t("通讯录还是空的", "No contacts yet")}
           </p>
         ) : (
           matches.map((contact) => {
@@ -146,11 +132,7 @@ export function ContactPicker({
       <div className="actions">
         <span role="status">{t(`已选 ${additions.length} 人`, `${additions.length} selected`)}</span>
         <Button onClick={close}>{t("取消", "Cancel")}</Button>
-        <Button
-          variant="primary"
-          disabled={loading || !!error || tooLong || !additions.length}
-          onClick={() => add(field, value)}
-        >
+        <Button variant="primary" disabled={tooLong || !additions.length} onClick={() => add(field, value)}>
           {t("添加", "Add")}
         </Button>
       </div>

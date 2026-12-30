@@ -4,8 +4,7 @@ import { Surface } from "@openvibekit/ceraui"
 import { BookUser, CornerDownLeft, Star } from "lucide-react"
 import { useLocale } from "./locale"
 import { ContactAvatar } from "./ContactAvatar"
-import { filterContacts, useContacts, type Contact } from "./contacts"
-import type { Session } from "./api"
+import { filterContacts, type Contact } from "./contacts"
 import "./contact-mentions.css"
 
 // A Chinese word can immediately precede @. An email's ASCII local part cannot.
@@ -58,8 +57,7 @@ function position(menu: HTMLElement, field: HTMLTextAreaElement, start: number) 
 
 export function useContactMentions(
   area: RefObject<HTMLTextAreaElement | null>,
-  session: Session,
-  owner: string,
+  contacts: Contact[],
   text: string,
   setText: (value: string) => void,
 ) {
@@ -69,7 +67,6 @@ export function useContactMentions(
   const composing = useRef(false)
   const [cursor, setCursor] = useState<number>()
   const [index, setIndex] = useState(0)
-  const { contacts, loading, error } = useContacts(session, owner)
   const query = cursor == null ? undefined : mention.exec(text.slice(0, cursor))?.[1]
   const start = query == null ? -1 : cursor! - query.length - 1
   const matches = useMemo(() => (query == null ? [] : filterContacts(contacts, query)), [contacts, query])
@@ -113,9 +110,6 @@ export function useContactMentions(
     }
     return false
   }
-  useLayoutEffect(() => {
-    close()
-  }, [owner])
   useLayoutEffect(() => {
     const panel = menu.current
     const field = area.current
@@ -209,12 +203,9 @@ export function useContactMentions(
           </div>
           {!matches.length && (
             <p role="status">
-              {error ||
-                (loading
-                  ? t("正在加载…", "Loading…")
-                  : contacts.length
-                    ? t("没有匹配的联系人", "No matching contacts")
-                    : t("此邮箱暂无联系人", "No contacts in this account"))}
+              {contacts.length
+                ? t("没有匹配的联系人", "No matching contacts")
+                : t("通讯录还是空的", "No contacts yet")}
             </p>
           )}
         </Surface>,

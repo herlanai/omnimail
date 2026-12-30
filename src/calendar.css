@@ -7,7 +7,7 @@
   scrollbar-width: thin;
 }
 .calendar-stack {
-  width: min(100%, clamp(350px, 54dvh, 500px));
+  width: min(100%, clamp(300px, 54dvh, 500px));
   margin: auto;
   container-type: inline-size;
   color: var(--ce-ink);
@@ -122,6 +122,21 @@ button.agenda-source:hover {
 @media (max-width: 420px) {
   .calendar-page {
     padding-inline: 14px;
+  }
+}
+
+/* Leave room for the navigation below a six-week month in short windows. */
+@media (max-height: 800px) {
+  .calendar-page {
+    padding-block: 8px;
+  }
+}
+@media (max-height: 650px) {
+  .calendar-card .ce-cal-heading {
+    height: 26cqw;
+  }
+  .calendar-card .ce-cal-number {
+    font-size: 19cqw;
   }
 }
 

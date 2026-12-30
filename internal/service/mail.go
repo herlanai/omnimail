@@ -251,11 +251,7 @@ func (s *Service) Chat(ctx context.Context, r ChatInput) Result {
 	for _, account := range d.visibleAccounts() {
 		req.Accounts = append(req.Accounts, compose.Address{Email: account.Email, Name: account.Name})
 	}
-	req.Contacts = d.contacts(a)
-	req.AddressBook = func(email string) []compose.Address {
-		sender, _ := d.account(email)
-		return d.contacts(sender)
-	}
+	req.Contacts = d.contacts()
 	var cfg compose.Config
 	// Reviewing a saved draft requires neither a model call nor its key.
 	if !sendOnly {

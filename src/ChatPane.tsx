@@ -24,7 +24,7 @@ import { call, getError, type Chat, type Draft, type Session } from "./api"
 import { CopyButton, Sender } from "./shared"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
-import { filterContacts } from "./contacts"
+import { contactList, filterContacts } from "./contacts"
 import { useContactMentions } from "./ContactMentions"
 import { ReplyCard, type ReplyThread } from "./ReplyChat"
 
@@ -83,7 +83,7 @@ function Recipient({
   async function saveContact(name: string, email: string) {
     setError("")
     try {
-      await call("contact.update", { owner: session.account.email, name, email, remove: false })
+      await call("contact.update", { name, email, remove: false })
       await session.refresh()
       return true
     } catch (e) {
@@ -160,23 +160,21 @@ function Recipient({
             </IconButton>
           </form>
           {error && <p role="alert">{error}</p>}
-          {filterContacts(session.state.contacts ?? [], address || name)
-            .filter((p) => !p.example || session.account.local)
-            .map((p) => (
-              <div className="contact-row" key={p.email}>
-                <button
-                  type="button"
-                  className="menu-option"
-                  onClick={() => {
-                    insert(p.email)
-                    close()
-                  }}
-                >
-                  <span>{p.name}</span>
-                  <small>{p.email}</small>
-                </button>
-              </div>
-            ))}
+          {filterContacts(contactList(session.state), address || name).map((p) => (
+            <div className="contact-row" key={p.email}>
+              <button
+                type="button"
+                className="menu-option"
+                onClick={() => {
+                  insert(p.email)
+                  close()
+                }}
+              >
+                <span>{p.name}</span>
+                <small>{p.email}</small>
+              </button>
+            </div>
+          ))}
         </>
       )}
     </Popover>
@@ -326,13 +324,7 @@ export function ChatPane({
     window.addEventListener("resize", size)
     return () => window.removeEventListener("resize", size)
   }, [text, welcome])
-  const mentions = useContactMentions(
-    area,
-    session,
-    reply?.thread.from ?? session.account.email,
-    text,
-    setText,
-  )
+  const mentions = useContactMentions(area, contactList(session.state), text, setText)
   function send(value: string) {
     if (active) return
     if (!value.trim()) {

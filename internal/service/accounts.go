@@ -285,7 +285,6 @@ func (s *Service) Disconnect(ctx context.Context, r RemoveInput) Status {
 		delete(d.cacheFailed, r.Email)
 		delete(d.revision, r.Email)
 		delete(d.Secrets, r.Email)
-		delete(d.Contacts, r.Email)
 		delete(d.Categories, r.Email)
 		delete(d.Folders, r.Email)
 		delete(d.Pins, r.Email)

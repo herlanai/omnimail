@@ -34,14 +34,14 @@ func (systemAccount) TableName() string { return "accounts" }
 
 // Chat history can contain draft prose, so keep it out of the system database.
 type workspace struct {
-	AccountSet string
-	Contacts   map[string][]Contact
-	Categories map[string]map[string]string `json:",omitempty"`
-	Folders    map[string][]MailFolder      `json:",omitempty"`
-	Pins       map[string]map[string]bool   `json:",omitempty"`
-	Chats      []Chat
-	Prefs      Prefs
-	Model      Model
+	AccountSet  string
+	AddressBook []Contact
+	Categories  map[string]map[string]string `json:",omitempty"`
+	Folders     map[string][]MailFolder      `json:",omitempty"`
+	Pins        map[string]map[string]bool   `json:",omitempty"`
+	Chats       []Chat
+	Prefs       Prefs
+	Model       Model
 }
 
 func (s *Service) systemPath() string { return filepath.Join(s.dir, "system.sqlite") }
@@ -136,7 +136,7 @@ func (s *Service) loadAccounts(revision string) error {
 
 func (s *Service) saveWorkspace(next store) error {
 	publish := func(revision string) error {
-		history := workspace{AccountSet: revision, Contacts: next.Contacts, Categories: next.Categories, Pins: next.Pins, Folders: next.Folders,
+		history := workspace{AccountSet: revision, AddressBook: next.AddressBook, Categories: next.Categories, Pins: next.Pins, Folders: next.Folders,
 			Chats: next.Chats, Prefs: next.Prefs, Model: next.Model}
 		tmp, err := os.CreateTemp(s.dir, ".workspace-*")
 		if err != nil {

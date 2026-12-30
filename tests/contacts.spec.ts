@@ -14,7 +14,7 @@ async function chooseMailbox(page: Page, address: string) {
   if ((await profile.getAttribute("aria-label")) === "切换邮箱 " + address) return
   await profile.click()
   const menu = page.getByRole("dialog", { name: "选择邮箱" })
-  // The switch updates the title bar before the Go host refreshes the address book.
+  // Wait for the persisted sender preference before reopening the page.
   const refreshed = page.waitForResponse(
     async (r) =>
       r.url().endsWith("/omniweb/v1/call") &&
@@ -30,6 +30,7 @@ async function openBook(page: Page) {
   await button(page, "通讯录").click()
   const book = directory(page)
   await expect(row(book, "陈思远")).toBeVisible()
+  await expect(book.locator(".book-list")).not.toContainText(/(?:lin|studio)@example\.com/)
   return book
 }
 
@@ -38,17 +39,21 @@ async function newContact(book: Locator, name: string, email: string) {
   const dialog = book.page().getByRole("dialog", { name: "新建联系人" })
   await field(dialog, "姓名").fill(name)
   await field(dialog, "邮箱地址").fill(email)
+  await expect(dialog).not.toContainText(/(?:lin|studio)@example\.com/)
   return dialog
 }
 
-async function removeContact(book: Locator, name: string) {
+async function removeContact(book: Locator, name: string, email?: string) {
   await button(book, "删除联系人 " + name).click()
   const confirm = book.page().getByRole("dialog")
   await expect(confirm).toContainText(name)
+  await expect(confirm).toContainText("所有邮箱")
+  if (email) await expect(confirm).toContainText(email)
   await button(confirm, "删除").click()
   await expect(confirm).toBeHidden()
   await expect(book).toBeVisible()
-  await expect(row(book, name)).toHaveCount(0)
+  const rows = row(book, name)
+  await expect(email ? rows.filter({ hasText: email }) : rows).toHaveCount(0)
 }
 
 async function checkComposer(page: Page, from: string, to: string) {
@@ -61,7 +66,9 @@ async function checkComposer(page: Page, from: string, to: string) {
 test.beforeEach(async ({ page }) => {
   // Keep the real demo accounts and contact RPCs. Opening a letter must never send it.
   await page.route("**/omniweb/v1/call", async (route) => {
-    const { method } = route.request().postDataJSON()
+    const { method, params } = route.request().postDataJSON()
+    expect(method).not.toBe("contact.list")
+    if (method === "contact.update") expect(params).not.toHaveProperty("owner")
     if (method === "mail.send") {
       await route.abort()
       throw new Error("Opening a contact attempted to send mail")
@@ -152,7 +159,7 @@ test("searches contact details, rejects duplicates and persists edits, favorites
 
   await newContact(book, "林小微", "ZHIWEI@example.org")
   await button(create, "保存").click()
-  await expect(create).toContainText("此姓名或邮箱已在当前通讯录中")
+  await expect(create).toContainText("此邮箱已在通讯录中")
   await button(create, "取消").click()
   await expect(row(book, "林小微")).toHaveCount(0)
 
@@ -194,7 +201,7 @@ test("searches contact details, rejects duplicates and persists edits, favorites
   await expect(row(book, "林知夏")).toHaveCount(0)
 })
 
-test("isolates contacts per mailbox and addresses new mail to saved and read-only contacts", async ({
+test("shares contacts, edits, favorites and deletions across mailboxes while keeping the selected sender", async ({
   page,
 }) => {
   await chooseMailbox(page, work)
@@ -206,8 +213,22 @@ test("isolates contacts per mailbox and addresses new mail to saved and read-onl
   await expect(book).toBeHidden()
 
   await chooseMailbox(page, home)
+  const prompt = page.getByRole("textbox", { name: "写信要求" })
+  await prompt.fill("写信给@江远")
+  const option = page.getByRole("listbox").getByRole("option")
+  await expect(option).toContainText("yuan@example.org")
+  await option.click()
+  await expect(prompt).toHaveValue(/^写信给 *yuan@example\.org *$/)
+  await prompt.clear()
   await openBook(page)
-  await expect(row(book, "江远")).toHaveCount(0)
+  await row(book, "江远").click()
+  await button(book, "编辑联系人 江远").click()
+  await field(book, "邮箱地址").fill("jiang@example.org")
+  await field(book, "分组").fill("合作伙伴")
+  await button(book, "保存").click()
+  await expect(row(book, "江远")).toContainText("jiang@example.org")
+  await button(book, "收藏联系人 江远").click()
+  await expect(button(book, "取消收藏 江远")).toBeVisible()
   await row(book, "陈思远").click()
   await expect(button(book, "写信给 陈思远")).toBeVisible()
   for (const action of ["编辑联系人", "删除联系人", "收藏联系人"]) {
@@ -218,16 +239,54 @@ test("isolates contacts per mailbox and addresses new mail to saved and read-onl
   await checkComposer(page, home, "siyuan@example.com")
 
   await page.reload()
-  await chooseMailbox(page, work)
   await openBook(page)
+  const search = field(book, "搜索联系人")
+  await search.fill("jiang@")
+  await chooseMailbox(page, work)
+  await expect(search).toHaveValue("jiang@")
   await row(book, "江远").click()
+  await expect(row(book, "江远")).toContainText("合作伙伴")
+  await expect(button(book, "取消收藏 江远")).toBeVisible()
   await button(book, "写信给 江远").click()
   await expect(book).toBeHidden()
-  await checkComposer(page, work, "yuan@example.org")
+  await checkComposer(page, work, "jiang@example.org")
   await page.reload()
   await openBook(page)
   await row(book, "江远").click()
   await removeContact(book, "江远")
+  await page.keyboard.press("Escape")
+  await chooseMailbox(page, home)
+  await openBook(page)
+  await expect(row(book, "江远")).toHaveCount(0)
+})
+
+test("contacts with the same name remain selectable and removable by address", async ({ page }) => {
+  await chooseMailbox(page, home)
+  const book = await openBook(page)
+  const name = "林沐"
+  const emails = ["mu.one@example.org", "mu.two@example.org"]
+  const people = row(book, name)
+  for (const email of emails) {
+    const create = await newContact(book, name, email)
+    await button(create, "保存").click()
+    await expect(people.filter({ hasText: email })).toBeVisible()
+  }
+  await expect(people).toHaveCount(2)
+  await page.keyboard.press("Escape")
+  await chooseMailbox(page, work)
+  const prompt = page.getByRole("textbox", { name: "写信要求" })
+  await prompt.fill("写信给@" + name)
+  const options = page.getByRole("listbox").getByRole("option")
+  await expect(options).toHaveCount(2)
+  await options.filter({ hasText: emails[1] }).click()
+  await expect(prompt).toHaveValue(/^写信给 *mu\.two@example\.org *$/)
+  await prompt.clear()
+  await openBook(page)
+  for (const email of emails) {
+    await people.filter({ hasText: email }).click()
+    await expect(book.locator(".book-details")).toContainText(email)
+    await removeContact(book, name, email)
+  }
   await page.keyboard.press("Escape")
   await chooseMailbox(page, home)
 })
@@ -261,6 +320,7 @@ test("a sender is saved only after review and can be found from chat and the rea
   const create = page.getByRole("dialog", { name: "新建联系人" })
   await expect(field(create, "姓名")).toHaveValue("Alex Park")
   await expect(field(create, "邮箱地址")).toHaveValue(from)
+  await expect(create).not.toContainText(home)
   await field(create, "分组").fill("产品团队")
   await page.screenshot({ path: info.outputPath("from-message.png"), animations: "disabled" })
   await button(create, "取消").click()
@@ -281,6 +341,17 @@ test("a sender is saved only after review and can be found from chat and the rea
   await expect(subject).toHaveText(original)
   expect(writes).toHaveLength(1)
   await page.getByRole("radio", { name: "对话", exact: true }).click()
+  await chooseMailbox(page, work)
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: /^收件箱/ })
+    .click()
+  await page.locator(".mail-row").first().click()
+  await button(page, "查看联系人").click()
+  await expect(detail).toContainText(from)
+  await expect(detail).toContainText("产品团队")
+  await button(page, "返回邮件").click()
+  await page.getByRole("radio", { name: "对话", exact: true }).click()
   await button(page, "添加收件人").click()
   const picker = page.getByRole("dialog", { name: "添加收件人" })
   await expect(picker.getByText(from)).toBeVisible()
@@ -292,9 +363,13 @@ test("a sender is saved only after review and can be found from chat and the rea
   await row(book, "Alex Park").click()
   await expect(button(book, "写信给 Alex Park")).toBeVisible()
   await removeContact(book, "Alex Park")
+  await page.keyboard.press("Escape")
+  await chooseMailbox(page, home)
 })
 
-test("the address book follows the reply sender in both the editor and chat", async ({ page }) => {
+test("opening shared contacts from the editor or chat preserves a different reply sender", async ({
+  page,
+}) => {
   await chooseMailbox(page, home)
   await page
     .getByRole("navigation")
@@ -306,13 +381,13 @@ test("the address book follows the reply sender in both the editor and chat", as
   await page.getByRole("dialog", { name: "选择邮箱" }).getByRole("button").filter({ hasText: work }).click()
   await expect(button(page, "发件邮箱 " + work)).toBeVisible()
   const book = await openBook(page)
-  await expect(book).toContainText(work)
+  await expect(book).not.toContainText(work)
   await button(page, "返回写信").click()
   await expect(button(page, "发件邮箱 " + work)).toBeVisible()
   await page.getByRole("radio", { name: "对话", exact: true }).click()
   await expect(page.locator(".reply-from")).toContainText(work)
   await openBook(page)
-  await expect(book).toContainText(work)
+  await expect(book).not.toContainText(work)
   await button(page, "返回对话").click()
   await expect(page.locator(".reply-from")).toContainText(work)
   await expect(button(page, "切换邮箱 " + home)).toBeVisible()

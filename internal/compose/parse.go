@@ -97,11 +97,6 @@ func parse(req Request, d *Draft) edit {
 		e.subject = strings.TrimSpace(m[1] + m[2])
 		s = strings.Replace(s, m[0], "", 1)
 	}
-	if req.AddressBook != nil {
-		if email := lookup(req.Accounts, d.From); email != "" {
-			req.Contacts = req.AddressBook(email)
-		}
-	}
 	s = recipient(req, d, strings.Trim(s, trimMarks))
 	newName := contactName(req.Contacts, d.To)
 	if e.name != newName && d.To != "" {

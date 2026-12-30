@@ -38,7 +38,7 @@ cat > "$template/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.herlanai.omnimail</string>
   <key>CFBundleName</key><string>OmniMail</string>
   <key>CFBundleDisplayName</key><string>OmniMail</string>
-  <key>CFBundleVersion</key><string>29</string>
+  <key>CFBundleVersion</key><string>33</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
   <key>CFBundleShortVersionString</key><string>$version</string>

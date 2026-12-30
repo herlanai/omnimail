@@ -23,39 +23,38 @@ async function update(page: Page, entry: Entry, remove: boolean) {
   expect(response.result.error).toBeFalsy()
 }
 
-// Use the real demo address books. Only change the sender on the draft, never
-// the shared mailbox preference. Remove only contacts created by this test.
-const test = base.extend<{ books: { primary: Entry; other: Entry } }>({
-  books: async ({ page }, use) => {
+// Change the draft sender without touching the preferred mailbox. Both senders
+// use the same real address book, so add and clean up each contact just once.
+const test = base.extend<{ shared: { first: Entry; second: Entry; from: string; alternate: string } }>({
+  shared: async ({ page }, use) => {
     const state = page.waitForResponse(
       (r) => r.url().endsWith("/omniweb/v1/call") && r.request().postDataJSON().method === "app.state",
     )
     await page.goto("/")
     const { result }: { result: Services["app.state"]["output"] } = await (await state).json()
     const local = result.accounts?.filter((a) => a.local) ?? []
-    const owner = result.prefs.email
-    expect(local.some((a) => a.email === owner)).toBe(true)
-    const alternate = local.find((a) => a.email !== owner)
+    const from = result.prefs.email
+    expect(local.some((a) => a.email === from)).toBe(true)
+    const alternate = local.find((a) => a.email !== from)
     expect(alternate).toBeDefined()
-    const primary = {
-      owner,
+    const first = {
       name: "叶清和",
       email: "qinghe@example.org",
       group: "编辑部",
       company: "山海出版社",
       favorite: true,
     }
-    const other = { owner: alternate!.email, name: "梁安", email: "liang@example.org" }
+    const second = { name: "梁安", email: "liang@example.org" }
     const added: Entry[] = []
     try {
-      for (const entry of [primary, other]) {
+      for (const entry of [first, second]) {
         await update(page, entry, false)
         added.push(entry)
       }
       await page.reload()
       await page.getByRole("radio", { name: "新邮件" }).click()
-      await expect(button(editor(page), "发件邮箱 " + owner)).toBeVisible()
-      await use({ primary, other })
+      await expect(button(editor(page), "发件邮箱 " + from)).toBeVisible()
+      await use({ first, second, from, alternate: alternate!.email })
     } finally {
       await Promise.all(added.map((entry) => update(page, entry, true)))
     }
@@ -83,7 +82,7 @@ test.afterEach(async ({ page }) => {
 
 test("keeps selections across searches and never copies hidden Bcc addresses to To or Cc", async ({
   page,
-  books,
+  shared,
 }, info) => {
   const manual = editor(page)
   const to = field(manual, "收件人")
@@ -103,7 +102,7 @@ test("keeps selections across searches and never copies hidden Bcc addresses to 
   for (const term of ["清和", "QINGHE", "编辑部", "山海"]) {
     await search.fill(term)
     await expect(picker.getByRole("checkbox")).toHaveCount(1)
-    await expect(picker.getByRole("checkbox")).toHaveAccessibleName("叶清和 " + books.primary.email)
+    await expect(picker.getByRole("checkbox")).toHaveAccessibleName("叶清和 " + shared.first.email)
   }
   await picker.getByRole("checkbox").check()
   await search.fill("林夏")
@@ -112,7 +111,7 @@ test("keeps selections across searches and never copies hidden Bcc addresses to 
   await expect(picker.getByText("已选 2 人")).toBeVisible()
   await page.screenshot({ path: info.outputPath("contact-picker.png"), animations: "disabled" })
   await button(picker, "添加").click()
-  const expected = [original, books.primary.email, "xia@example.com"].join(", ")
+  const expected = [original, shared.first.email, "xia@example.com"].join(", ")
   await expect(to).toHaveValue(expected)
 
   await button(manual, title).click()
@@ -126,13 +125,14 @@ test("keeps selections across searches and never copies hidden Bcc addresses to 
   await expect(to).toHaveValue(expected)
 })
 
-test("switches both the picker and autocomplete to the draft sender's contacts", async ({ page, books }) => {
-  const { primary, other } = books
-  const owners = new Set<string>()
+test("picker and autocomplete share the same contacts after changing draft senders", async ({
+  page,
+  shared,
+}) => {
+  const { first, second, from, alternate } = shared
+  const lookups: string[] = []
   page.on("request", (request) => {
-    if (!request.url().endsWith("/omniweb/v1/call")) return
-    const { method, params } = request.postDataJSON()
-    if (method === "contact.list") owners.add(params.owner)
+    if (request.url().endsWith("/omniweb/v1/call")) lookups.push(request.postDataJSON().method)
   })
   const manual = editor(page)
   const picker = page.getByRole("dialog", { name: title })
@@ -140,27 +140,25 @@ test("switches both the picker and autocomplete to the draft sender's contacts",
   await to.fill("review@example.org")
   await expect(to).toHaveAttribute("list", "recipients")
   for (const [current, next] of [
-    [primary, other],
-    [other, primary],
+    [from, alternate],
+    [alternate, from],
   ]) {
-    await button(manual, "发件邮箱 " + current.owner).click()
-    await page
-      .getByRole("dialog", { name: "选择邮箱" })
-      .getByRole("button")
-      .filter({ hasText: next.owner })
-      .click()
-    await expect(button(manual, "发件邮箱 " + next.owner)).toBeVisible()
+    await button(manual, "发件邮箱 " + current).click()
+    await page.getByRole("dialog", { name: "选择邮箱" }).getByRole("button").filter({ hasText: next }).click()
+    await expect(button(manual, "发件邮箱 " + next)).toBeVisible()
+    for (const entry of [first, second]) {
+      await expect(manual.locator(`#recipients option[value="${entry.email}"]`)).toHaveCount(1)
+    }
     await button(manual, title).click()
-    await expect(picker.getByRole("checkbox", { name: next.name + " " + next.email })).toBeVisible()
-    await expect(picker.getByRole("checkbox", { name: current.name + " " + current.email })).toHaveCount(0)
-    await picker.getByRole("checkbox", { name: next.name + " " + next.email }).check()
+    await expect(picker).not.toContainText(next)
+    for (const entry of [first, second]) {
+      await expect(picker.getByRole("checkbox", { name: entry.name + " " + entry.email })).toBeVisible()
+    }
+    await picker.getByRole("checkbox", { name: second.name + " " + second.email }).check()
     await button(picker, "取消").click()
     await expect(to).toHaveValue("review@example.org")
-    await expect(manual.locator(`#recipients option[value="${next.email}"]`)).toHaveCount(1)
-    await expect(manual.locator(`#recipients option[value="${current.email}"]`)).toHaveCount(0)
   }
-  // The primary book is already part of app.state.
-  expect([...owners]).toEqual([other.owner])
+  expect(lookups).not.toContain("contact.list")
 })
 
 test.describe("English contact picker", () => {

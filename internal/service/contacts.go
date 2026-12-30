@@ -1,7 +1,9 @@
 package service
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"net/mail"
 	"slices"
 	"strings"
@@ -9,8 +11,9 @@ import (
 	"github.com/herlanai/omnimail/internal/compose"
 )
 
+// Older clients may still send an owner. It no longer scopes any action.
 type ContactListInput struct {
-	Owner string `json:"owner"`
+	Owner string `json:"owner,omitempty"`
 }
 
 type ContactListResult struct {
@@ -19,7 +22,7 @@ type ContactListResult struct {
 }
 
 type ContactInput struct {
-	Owner    string   `json:"owner"`
+	Owner    string   `json:"owner,omitempty"`
 	Name     string   `json:"name"`
 	Email    string   `json:"email"`
 	Remove   bool     `json:"remove"`
@@ -30,19 +33,48 @@ type ContactInput struct {
 	Original *Contact `json:"original,omitempty"`
 }
 
-func (d store) contactOwner(email string) (Account, bool) {
-	for _, a := range d.visibleAccounts() {
-		if strings.EqualFold(a.Email, email) {
-			return a, true
+// Migrate by address, never by name. Prefer the selected mailbox's values
+// on conflicts, fill blank fields from the others and keep every favorite.
+func (d *store) mergeContacts(legacy map[string][]Contact) {
+	byEmail := make(map[string]int)
+	add := func(people []Contact) {
+		for _, p := range people {
+			if p.Example {
+				continue
+			}
+			p.Email = strings.TrimSpace(p.Email)
+			key := strings.ToLower(p.Email)
+			if i, ok := byEmail[key]; ok && key != "" {
+				c := &d.AddressBook[i]
+				c.Name = cmp.Or(c.Name, p.Name)
+				c.Group = cmp.Or(c.Group, p.Group)
+				c.Company = cmp.Or(c.Company, p.Company)
+				c.Phone = cmp.Or(c.Phone, p.Phone)
+				c.Favorite = c.Favorite || p.Favorite
+				continue
+			}
+			byEmail[key] = len(d.AddressBook)
+			d.AddressBook = append(d.AddressBook, p)
 		}
 	}
-	return Account{}, false
+	shared := d.AddressBook
+	d.AddressBook = nil
+	add(shared)
+	add(legacy[d.Prefs.Email])
+	for _, email := range slices.Sorted(maps.Keys(legacy)) {
+		if email != d.Prefs.Email {
+			add(legacy[email])
+		}
+	}
 }
 
-func (d store) contactBook(a Account) []Contact {
-	book := slices.Clone(d.Contacts[a.Email])
-	if a.Local {
+func (d store) contactBook() []Contact {
+	book := slices.Clone(d.AddressBook)
+	if !slices.ContainsFunc(d.Accounts, func(a Account) bool { return !a.Local }) {
 		for _, p := range demoContacts {
+			if slices.ContainsFunc(book, func(c Contact) bool { return strings.EqualFold(c.Email, p.Email) }) {
+				continue
+			}
 			book = append(book, Contact{Name: p.Name, Email: p.Email, Example: true})
 		}
 	}
@@ -51,24 +83,16 @@ func (d store) contactBook(a Account) []Contact {
 
 // Name resolution only needs addresses. Keep private contact details out of
 // compose requests, even when the user switches the sender in a chat.
-func (d store) contacts(a Account) []compose.Address {
+func (d store) contacts() []compose.Address {
 	var addresses []compose.Address
-	for _, p := range d.Contacts[a.Email] {
+	for _, p := range d.contactBook() {
 		addresses = append(addresses, compose.Address{Name: p.Name, Email: p.Email})
-	}
-	if a.Local {
-		addresses = append(addresses, demoContacts...)
 	}
 	return addresses
 }
 
-func (s *Service) ListContacts(_ context.Context, r ContactListInput) ContactListResult {
-	d := s.read()
-	a, ok := d.contactOwner(r.Owner)
-	if !ok {
-		return ContactListResult{Error: missingAccount}
-	}
-	return ContactListResult{Contacts: d.contactBook(a)}
+func (s *Service) ListContacts(_ context.Context, _ ContactListInput) ContactListResult {
+	return ContactListResult{Contacts: s.read().contactBook()}
 }
 
 const staleContact = "联系人已变更或已移除，请刷新后重试"
@@ -82,10 +106,6 @@ func (s *Service) Contact(ctx context.Context, r ContactInput) Status {
 		return Status{actionCanceled}
 	}
 	d := s.read()
-	a, ok := d.contactOwner(r.Owner)
-	if !ok {
-		return Status{missingAccount}
-	}
 	next := Contact{
 		Name: strings.TrimSpace(r.Name), Email: strings.TrimSpace(r.Email),
 		Group: strings.TrimSpace(r.Group), Company: strings.TrimSpace(r.Company),
@@ -105,7 +125,7 @@ func (s *Service) Contact(ctx context.Context, r ContactInput) Status {
 		}
 	}
 
-	book := d.contactBook(a)
+	book := d.contactBook()
 	index := -1
 	if r.Original != nil {
 		if r.Original.Example {
@@ -128,23 +148,19 @@ func (s *Service) Contact(ctx context.Context, r ContactInput) Status {
 	}
 	if !r.Remove {
 		for i, p := range book {
-			if i != index && (strings.EqualFold(p.Name, next.Name) || strings.EqualFold(p.Email, next.Email)) {
-				return Status{"此姓名或邮箱已在当前通讯录中"}
+			if i != index && strings.EqualFold(p.Email, next.Email) {
+				return Status{"此邮箱已在通讯录中"}
 			}
 		}
 	}
 	err := s.update(func(d *store) {
-		if d.Contacts == nil {
-			d.Contacts = make(map[string][]Contact)
-		}
-		saved := d.Contacts[a.Email]
 		switch {
 		case r.Remove:
-			d.Contacts[a.Email] = slices.Delete(saved, index, index+1)
+			d.AddressBook = slices.Delete(d.AddressBook, index, index+1)
 		case index >= 0:
-			saved[index] = next
+			d.AddressBook[index] = next
 		default:
-			d.Contacts[a.Email] = slices.Insert(saved, 0, next)
+			d.AddressBook = slices.Insert(d.AddressBook, 0, next)
 		}
 	})
 	if err != nil {

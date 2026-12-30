@@ -185,7 +185,7 @@ type Wire24 = {
 };
 
 type Wire25 = {
-  "owner": string;
+  "owner"?: string;
 };
 
 type Wire26 = {
@@ -194,7 +194,7 @@ type Wire26 = {
 };
 
 type Wire27 = {
-  "owner": string;
+  "owner"?: string;
   "name": string;
   "email": string;
   "remove": boolean;

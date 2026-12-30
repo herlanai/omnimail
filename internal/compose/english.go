@@ -103,11 +103,6 @@ func parseEnglish(req Request, d *Draft) edit {
 		e.subject = strings.TrimSpace(m[1] + m[2] + m[3])
 		s = strings.Replace(s, m[0], "", 1)
 	}
-	if req.AddressBook != nil {
-		if account := lookup(req.Accounts, d.From); account != "" {
-			req.Contacts = req.AddressBook(account)
-		}
-	}
 	s = strings.Trim(s, trimMarks+".")
 	prefix := toEN.FindString(s)
 	switch {

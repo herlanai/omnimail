@@ -22,7 +22,7 @@ func savedContacts(t *testing.T, s *Service, owner string) []Contact {
 
 func TestContactLifecycleAndStaleUpdates(t *testing.T) {
 	ctx, s := t.Context(), letterDemo(t)
-	add := ContactInput{Owner: personal, Name: " 李明 ", Email: " ming@example.org ", Group: " 朋友 ", Company: " 工作室 ", Phone: " +1 (555) 555-1234 ", Favorite: true}
+	add := ContactInput{Name: " 李明 ", Email: " ming@example.org ", Group: " 朋友 ", Company: " 工作室 ", Phone: " +1 (555) 555-1234 ", Favorite: true}
 	original := Contact{Name: "李明", Email: "ming@example.org", Group: "朋友", Company: "工作室", Phone: "+1 (555) 555-1234", Favorite: true}
 	if got := s.Contact(ctx, add); got.Error != "" {
 		t.Fatal(got.Error)
@@ -34,11 +34,12 @@ func TestContactLifecycleAndStaleUpdates(t *testing.T) {
 	if book := savedContacts(t, s, personal); !slices.Equal(book, []Contact{original}) {
 		t.Fatalf("wrong contacts after reopening: %+v", book)
 	}
-	if book := savedContacts(t, s, work); len(book) != 0 {
-		t.Fatalf("contact escaped sender's address book: %+v", book)
+	if book := savedContacts(t, s, work); !slices.Equal(book, []Contact{original}) {
+		t.Fatalf("other sender cannot see shared contacts: %+v", book)
 	}
 	// A stale edit must not overwrite even a favorite-only change.
 	edit := add
+	edit.Owner = work
 	edit.Original, edit.Favorite = &original, false
 	if got := s.Contact(ctx, edit); got.Error != "" {
 		t.Fatal(got.Error)
@@ -103,9 +104,8 @@ func TestContactCompatibilityAndAddressResolution(t *testing.T) {
 		t.Fatal(got.Error)
 	}
 	d := s.read()
-	owner, _ := d.account(work)
 	want := compose.Address{Name: edit.Name, Email: edit.Email}
-	if addresses := d.contacts(owner); !slices.Equal(addresses, append([]compose.Address{want}, demoContacts...)) {
+	if addresses := d.contacts(); !slices.Equal(addresses, append([]compose.Address{want}, demoContacts...)) {
 		t.Fatalf("wrong compose projection: %+v", addresses)
 	}
 	chat := checkSaved(t, s, s.Chat(ctx, ChatInput{Email: personal, Text: "用工作邮箱给李明写封邮件，主题是设计反馈"}), work)
@@ -134,7 +134,6 @@ func TestContactValidationAndExamples(t *testing.T) {
 		t.Fatal("expected a bundled example")
 	}
 	for name, mutate := range map[string]func(*ContactInput){
-		"name":                    func(p *ContactInput) { p.Name = "alex" },
 		"email":                   func(p *ContactInput) { p.Email = "ALEX@example.org" },
 		"invalid address":         func(p *ContactInput) { p.Email = "no-address" },
 		"invalid name":            func(p *ContactInput) { p.Name = "Name, Name" },
@@ -144,11 +143,9 @@ func TestContactValidationAndExamples(t *testing.T) {
 		"group newline":           func(p *ContactInput) { p.Group = "one\ntwo" },
 		"company tab":             func(p *ContactInput) { p.Company = "one\ttwo" },
 		"phone control":           func(p *ContactInput) { p.Phone = "555\x00-222" },
-		"example name":            func(p *ContactInput) { p.Name = example.Name },
 		"example address on edit": func(p *ContactInput) { p.Original, p.Email = &original, example.Email },
 		"example edit":            func(p *ContactInput) { p.Original = &example },
 		"example removal":         func(p *ContactInput) { p.Name, p.Email, p.Remove = example.Name, example.Email, true },
-		"wrong owner":             func(p *ContactInput) { p.Owner, p.Original = work, &original },
 		"mismatched delete":       func(p *ContactInput) { p.Original, p.Remove = &original, true },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -181,7 +178,7 @@ func TestContactRecipientSeparators(t *testing.T) {
 			t.Fatalf("edited address to include %q", separator)
 		}
 		if err := s.update(func(d *store) {
-			d.Contacts[personal] = append(d.Contacts[personal], legacy)
+			d.AddressBook = append(d.AddressBook, legacy)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -198,31 +195,104 @@ func TestContactRecipientSeparators(t *testing.T) {
 	}
 }
 
-func TestContactVisibleAccountsOnly(t *testing.T) {
+func TestSharedContactsSurviveAccountChanges(t *testing.T) {
 	s, ctx := popService(t), t.Context()
 	const second = "other@demo.invalid"
 	addIMAPFixture(t, s, second, "imap.demo.invalid")
-	for _, owner := range []string{personal, work, "unknown@example.org", ""} {
-		if got := s.ListContacts(ctx, ContactListInput{Owner: owner}); got.Error != missingAccount || got.Contacts != nil {
-			t.Fatalf("hidden address book %s was accessible", owner)
-		}
-		if got := s.Contact(ctx, ContactInput{Owner: owner, Name: "Alex", Email: "alex@example.org"}); got.Error != missingAccount {
-			t.Fatalf("hidden address book %s was writable", owner)
-		}
+	p := Contact{Name: "Alex", Email: "alex@example.org", Group: "Team", Favorite: true}
+	add := ContactInput{Owner: popAddress, Name: p.Name, Email: p.Email, Group: p.Group, Favorite: true}
+	if got := s.Contact(ctx, add); got.Error != "" {
+		t.Fatal(got.Error)
 	}
-	for _, owner := range []string{popAddress, second} {
-		if got := savedContacts(t, s, owner); len(got) > 0 {
-			t.Fatal("demo or another account's contacts in a connected mailbox")
-		}
-		if got := s.Contact(ctx, ContactInput{Owner: owner, Name: "Alex", Email: "alex@example.org", Group: owner}); got.Error != "" {
+	add.Owner, add.Email = second, "ALEX@example.org"
+	if got := s.Contact(ctx, add); got.Error == "" {
+		t.Fatal("accepted duplicate address from another mailbox")
+	}
+	for _, email := range []string{second, popAddress} {
+		prefs := s.State(ctx, struct{}{}).Prefs
+		prefs.Email = email
+		if got := s.Preferences(ctx, prefs); got.Error != "" {
 			t.Fatal(got.Error)
 		}
+		s = openDemo(t, s.dir)
+		if got := s.State(ctx, struct{}{}).Contacts; !slices.Equal(got, []Contact{p}) {
+			t.Fatalf("missing shared contact or exposed example in %s: %+v", email, got)
+		}
+	}
+	for _, email := range []string{popAddress, second} {
+		if got := s.Disconnect(ctx, RemoveInput{Email: email}); got.Error != "" {
+			t.Fatal(got.Error)
+		}
+		s = openDemo(t, s.dir)
+		if got := savedContacts(t, s, ""); !slices.Equal(got, []Contact{p}) {
+			t.Fatalf("lost shared contact on disconnect of %s: %+v", email, got)
+		}
+	}
+	if got := s.Contact(ctx, ContactInput{Name: p.Name, Email: p.Email, Original: &p, Remove: true}); got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	if got := savedContacts(t, openDemo(t, s.dir), ""); len(got) != 0 {
+		t.Fatal("deleted contact reappeared after restarting")
+	}
+}
+
+func TestMergeLegacyAddressBooks(t *testing.T) {
+	ctx, s := t.Context(), letterDemo(t)
+	// Work is second alphabetically, but preferred for conflicting metadata.
+	prefs := s.State(ctx, struct{}{}).Prefs
+	prefs.Email = work
+	if got := s.Preferences(ctx, prefs); got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	path := filepath.Join(s.dir, "workspace.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &data); err != nil {
+		t.Fatal(err)
+	}
+	delete(data, "AddressBook")
+	data["Contacts"] = json.RawMessage(`{
+		"lin@example.com":[
+			{"name":"旧名","email":"MING@example.org","phone":"010-1","group":"Home","favorite":true},
+			{"name":"李明","email":"other@example.org"}
+		],
+		"studio@example.com":[{"name":"李明","email":"ming@example.org","company":"Studio","group":"Work"}]
+	}`)
+	raw, err = json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := []Contact{
+		{Name: "李明", Email: "ming@example.org", Group: "Work", Company: "Studio", Phone: "010-1", Favorite: true},
+		{Name: "李明", Email: "other@example.org"},
+	}
+	for range 2 {
+		s = openDemo(t, s.dir)
+		if got := savedContacts(t, s, ""); !slices.Equal(got, want) {
+			t.Fatalf("migration lost or duplicated contacts: %+v", got)
+		}
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"Contacts":`) || !strings.Contains(string(raw), `"AddressBook":[`) {
+		t.Fatal("workspace did not switch to a single address book")
+	}
+	if res := s.Chat(ctx, ChatInput{Email: personal, Text: "给李明写封邮件，主题是明天的会议"}); res.Chat == nil || res.Chat.Saved || res.Chat.Draft == nil || res.Chat.Draft.To != "" {
+		t.Fatalf("ambiguous name should require an address: %+v", res)
+	}
+	if got := s.Contact(ctx, ContactInput{Name: want[0].Name, Email: want[0].Email, Original: &want[0], Remove: true}); got.Error != "" {
+		t.Fatal(got.Error)
 	}
 	s = openDemo(t, s.dir)
-	for _, owner := range []string{popAddress, second} {
-		got := s.ListContacts(ctx, ContactListInput{Owner: strings.ToUpper(owner)})
-		if got.Error != "" || len(got.Contacts) != 1 || got.Contacts[0].Example || got.Contacts[0].Group != owner {
-			t.Fatalf("contacts mixed between accounts: %+v", got)
-		}
+	if got := savedContacts(t, s, personal); !slices.Equal(got, want[1:]) {
+		t.Fatalf("migrated records came back after delete: %+v", got)
 	}
 }

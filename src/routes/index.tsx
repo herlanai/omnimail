@@ -42,6 +42,7 @@ import {
   type SettingsTab,
 } from "../api"
 import { chatTitle, Locale, useLanguage, useLocale } from "../locale"
+import { hasContact } from "../contacts"
 import { Settings } from "../Settings"
 import { ChatPane } from "../ChatPane"
 import type { ComposerHandle } from "../ComposePane"
@@ -60,6 +61,12 @@ const CalendarPane = lazy(() => import("../CalendarPane"))
 const ContactBook = lazy(() => import("../ContactBook"))
 const ComposePane = lazy(() => import("../ComposePane"))
 type EditorDraft = { initial: Letter; reviewSend: boolean; original?: string; recovery?: Delivery }
+type ContactPage = {
+  kind: "contacts"
+  from?: string
+  selected?: string
+  addSender?: { name: string; email: string }
+}
 
 function afterReading(account: Account, folder: Folder): Account {
   if (folder === "drafts") return account
@@ -131,9 +138,7 @@ function App() {
   const [state, setState] = useState<State>()
   useNativeFullscreen(state?.desktop)
   const [selectedSection, setSelectedSection] = useState<"chat" | "compose" | Folder>("chat")
-  const [page, setPage] = useState<
-    { kind: "calendar" } | { kind: "contacts"; owner: string; sender?: { name: string; email: string } }
-  >()
+  const [page, setPage] = useState<{ kind: "calendar" } | ContactPage>()
   const calendarOpen = page?.kind === "calendar"
   const contacts = page?.kind === "contacts" ? page : undefined
   const [calendarSelection, setCalendarSelection] = useState<{ date: string; id?: string }>()
@@ -198,10 +203,6 @@ function App() {
   useEffect(() => {
     if (mailTarget && (!browsing || account?.email !== mailTarget.email)) setMailTarget(undefined)
   }, [browsing, account?.email, mailTarget])
-
-  useEffect(() => {
-    if (contacts && !state?.accounts?.some((a) => a.email === contacts.owner)) setPage(undefined)
-  }, [contacts, state?.accounts])
 
   function setSection(next: typeof selectedSection) {
     setPage(undefined)
@@ -461,8 +462,7 @@ function App() {
   async function preferences(change: Partial<State["prefs"]>) {
     if (!state) return
     const prefs = { ...state.prefs, ...change }
-    // Never show the previous account's contacts during an optimistic switch.
-    setState({ ...state, prefs, contacts: prefs.email === state.prefs.email ? state.contacts : null })
+    setState({ ...state, prefs })
     try {
       await call("app.preferences", prefs)
       if (change.email) await refresh()
@@ -479,7 +479,7 @@ function App() {
       if (calendarOpen) setPage(page)
     }
     setDrawer(false)
-    if (contacts) setPage({ kind: "contacts", owner: email })
+    if (contacts) setPage({ ...contacts, from: undefined })
     void preferences({ email })
   }
   function saved(c: Chat) {
@@ -569,12 +569,18 @@ function App() {
     refresh,
     openContacts: (sender) => {
       setDrawer(false)
-      // Use the visible sender without serializing the editor's rich text or images.
-      let owner = account.email
+      // Preserve the visible sender for “Write email” without serializing the draft.
+      let from: string | undefined
       if (!calendarOpen && section === "compose") {
-        owner = snapshot.current?.from ?? composing?.initial.from ?? owner
-      } else if (!calendarOpen && section === "chat" && reply) owner = reply.from
-      setPage({ kind: "contacts", owner, sender })
+        from = snapshot.current?.from ?? composing?.initial.from
+      } else if (!calendarOpen && section === "chat" && reply) from = reply.from
+      // Decide once so deleting or changing a saved sender does not reopen the add dialog.
+      setPage({
+        kind: "contacts",
+        from,
+        selected: sender?.email,
+        addSender: sender && !hasContact(state, sender.email) ? sender : undefined,
+      })
     },
     calendar: {
       show: (event) => {
@@ -591,10 +597,7 @@ function App() {
     },
   }
   const { glaze, dark } = state.prefs
-  const addingSender =
-    contacts?.sender &&
-    contacts.owner === state.prefs.email &&
-    !state.contacts?.some((p) => p.email.toLowerCase() === contacts.sender!.email.toLowerCase())
+  const addingSender = contacts?.addSender
   const visiblePage = !addingSender && page
   const current =
     !addingSender && contacts
@@ -888,14 +891,15 @@ function App() {
               >
                 {contacts ? (
                   <ContactBook
-                    key={contacts.owner}
                     session={session}
-                    owner={contacts.owner}
-                    sender={contacts.sender}
+                    initialAddress={contacts.selected}
+                    addSender={addingSender}
                     close={() => setPage(undefined)}
                     write={(to) => {
                       setPage(undefined)
-                      startLetter({ from: contacts.owner, to, subject: "", body: "" })
+                      const from =
+                        state.accounts?.find((a) => a.email === contacts.from)?.email ?? account.email
+                      startLetter({ from, to, subject: "", body: "" })
                     }}
                   />
                 ) : (

@@ -53,7 +53,7 @@ const messages = new Map(
       "Account removed. Delete its app password from Keychain.",
     "未找到发件邮箱，请重新选择": "Sending account not found. Select it again.",
     请填写正确的姓名和邮箱地址: "Enter a valid name and email address.",
-    此姓名或邮箱已在当前通讯录中: "This name or email address is already in your contacts.",
+    此邮箱已在通讯录中: "This email address is already in your contacts.",
     "分组和电话最多 32 个字符，公司最多 80 个字符，均需填写为单行":
       "Use a single line for each field. Group and phone can have up to 32 characters each, and company up to 80.",
     "联系人已变更或已移除，请刷新后重试": "This contact changed or was removed. Refresh and try again.",

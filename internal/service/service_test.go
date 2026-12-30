@@ -220,7 +220,7 @@ func TestConfiguredModelDraft(t *testing.T) {
 	}
 }
 
-func TestAddressBooksAndNewLetters(t *testing.T) {
+func TestSharedAddressBookAndNewLetters(t *testing.T) {
 	dir := t.TempDir()
 	s := openDemo(t, dir)
 	ctx := t.Context()
@@ -233,8 +233,9 @@ func TestAddressBooksAndNewLetters(t *testing.T) {
 	}
 	s = openDemo(t, dir)
 	prompt := "给李明写封邮件，主题是设计反馈"
-	if res := s.Chat(ctx, ChatInput{Email: personal, Text: prompt}); res.Chat == nil || res.Chat.Saved {
-		t.Fatal("contact leaked across accounts")
+	home := checkSaved(t, s, s.Chat(ctx, ChatInput{Email: personal, Text: prompt}), personal)
+	if home.Draft.To != book.Email {
+		t.Fatal("personal sender did not resolve shared contact")
 	}
 	first := checkSaved(t, s, s.Chat(ctx, ChatInput{Email: personal, Text: "用工作邮箱" + prompt}), work)
 	if first.Draft.To != book.Email {

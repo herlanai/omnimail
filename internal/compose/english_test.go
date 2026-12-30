@@ -43,12 +43,7 @@ func TestEnglishRouting(t *testing.T) {
 		"Email Alex from my work mailbox with subject \"Project update\" saying Please contact tom@example.org.",
 	} {
 		req := request(text)
-		req.AddressBook = func(sender string) []Address {
-			if sender != work {
-				t.Fatalf("wrong contact book %q for %q", sender, text)
-			}
-			return []Address{{Name: "Alex", Email: xia}}
-		}
+		req.Contacts = []Address{{Name: "Alex", Email: xia}}
 		d := englishDraft(t, req, true)
 		if d.From != work || d.To != xia || d.Subject != "Project update" || d.Body != "Please contact tom@example.org." {
 			t.Fatalf("%q => %+v", text, d)

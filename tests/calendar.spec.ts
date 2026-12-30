@@ -1,7 +1,15 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 const event = (page: Page, title: string) => page.locator(".agenda-event").filter({ hasText: title })
+
+function timeFields(editor: Locator, name: string) {
+  const group = editor.getByRole("group", { name, exact: true })
+  return {
+    hours: group.getByRole("spinbutton", { name: /小时|Hours/ }),
+    minutes: group.getByRole("spinbutton", { name: /分钟|Minutes/ }),
+  }
+}
 
 // Only pin the demo account and locale. The host owns the mail, calendar and links.
 async function demo(page: Page, en = false) {
@@ -52,7 +60,9 @@ test("a suggested meeting needs confirmation, stays linked after edits and reope
   await page.screenshot({ path: info.outputPath("mail-suggestion.png"), animations: "disabled" })
   await add.click()
   await expect(create.getByLabel("标题")).toHaveValue(subject)
-  await expect(create.getByLabel("开始时间")).toHaveValue("15:00")
+  const suggested = timeFields(create, "开始时间")
+  await expect(suggested.hours).toHaveValue("15")
+  await expect(suggested.minutes).toHaveValue("00")
   await page.keyboard.press("Escape")
   await button(page, "忽略建议").click()
   await expect(add).toBeHidden()
@@ -68,6 +78,20 @@ test("a suggested meeting needs confirmation, stays linked after edits and reope
   const edit = page.getByRole("dialog", { name: "编辑日程" })
   await expect(edit.getByLabel("地点")).toHaveValue("三号会议室")
   await edit.getByLabel("标题").fill(title)
+  const start = timeFields(edit, "开始时间")
+  const end = timeFields(edit, "结束时间")
+  for (const [field, value] of [
+    [start.hours, "14"],
+    [start.minutes, "25"],
+    [end.hours, "15"],
+    [end.minutes, "34"],
+  ] as const) {
+    await field.click()
+    await field.pressSequentially(value)
+    await expect(field).toHaveValue(value)
+  }
+  await edit.getByRole("group", { name: "结束时间" }).getByRole("button", { name: "增加分钟" }).click()
+  await expect(end.minutes).toHaveValue("35")
   await page.screenshot({ path: info.outputPath("calendar-editor.png"), animations: "disabled" })
   await edit.getByRole("button", { name: "保存", exact: true }).click()
   await expect(event(page, title)).toBeVisible()
@@ -78,6 +102,12 @@ test("a suggested meeting needs confirmation, stays linked after edits and reope
   await expect(add).toBeHidden()
   await view.click()
   await expect(event(page, title)).toBeInViewport()
+  await event(page, title).click()
+  await expect(start.hours).toHaveValue("14")
+  await expect(start.minutes).toHaveValue("25")
+  await expect(end.hours).toHaveValue("15")
+  await expect(end.minutes).toHaveValue("35")
+  await edit.getByRole("button", { name: "取消" }).click()
   await page.screenshot({ path: info.outputPath("calendar-linked.png"), animations: "disabled" })
   await button(page, "打开原邮件").click()
   await expect(page.locator(".reading h2")).toHaveText(subject)
@@ -88,6 +118,91 @@ test("a suggested meeting needs confirmation, stays linked after edits and reope
   await openMail()
   await expect(add).toBeVisible()
   await expect(view).toHaveCount(0)
+})
+
+test("desktop month and week views keep a compact centered card and visible navigation", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await page.clock.setFixedTime(new Date(2026, 11, 30, 9))
+  await demo(page)
+  await button(page, "日历").click()
+  const pane = page.locator(".calendar-page")
+  const card = pane.locator(".calendar-card")
+  const grid = pane.locator(".ce-cal-grid")
+  async function checkLayout() {
+    await expect(grid).toBeInViewport({ ratio: 0.99 })
+    await expect(button(page, "添加日程")).toBeInViewport({ ratio: 0.99 })
+    await expect(pane.locator(".calendar-nav")).toBeInViewport({ ratio: 0.99 })
+    const available = (await pane.boundingBox())!
+    const bounds = (await card.boundingBox())!
+    expect(bounds.width).toBeLessThanOrEqual(500)
+    expect(bounds.x + bounds.width / 2).toBeCloseTo(available.x + available.width / 2, 0)
+    expect(await pane.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+    return bounds.width
+  }
+  await expect(grid.getByRole("button")).toHaveCount(35)
+  const monthWidth = await checkLayout()
+  expect(monthWidth).toBeGreaterThan(400)
+  await page.screenshot({ path: info.outputPath("calendar-desktop.png"), animations: "disabled" })
+  await button(page, "周").click()
+  await expect(grid.getByRole("button")).toHaveCount(7)
+  expect(await checkLayout()).toBe(monthWidth)
+  await page.screenshot({ path: info.outputPath("calendar-week.png"), animations: "disabled" })
+
+  // November 2026 has six rows with Monday as the first weekday.
+  await button(page, "月").click()
+  await button(page, "上月").click()
+  await page.setViewportSize({ width: 1000, height: 610 })
+  await expect(grid.getByRole("button")).toHaveCount(42)
+  await checkLayout()
+  await expect(grid.getByRole("button").last()).toBeInViewport({ ratio: 0.99 })
+  await page.setViewportSize({ width: 780, height: 560 })
+  await checkLayout()
+  await expect.poll(() => pane.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0)
+  await page.setViewportSize({ width: 1600, height: 1080 })
+  await checkLayout()
+})
+
+test("date pickers stay in the event dialog and a late start rolls the end into tomorrow", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 30, 14, 59))
+  await demo(page)
+  await button(page, "日历").click()
+  await button(page, "添加日程").click()
+  const editor = page.getByRole("dialog", { name: "新建日程" })
+  await editor.getByLabel("标题").fill("年末发布安排")
+  const date = editor.getByRole("button", { name: /开始日期/ })
+  const endDate = editor.getByRole("button", { name: /结束日期/ })
+  const picker = page.getByRole("dialog", { name: "选择日期" })
+  await date.click()
+  await expect(picker.getByRole("grid")).toBeInViewport({ ratio: 0.99 })
+  await expect(picker.getByRole("button", { name: "今天" })).toBeInViewport()
+  await page.screenshot({ path: info.outputPath("event-date-picker.png"), animations: "disabled" })
+  await page.keyboard.press("Escape")
+  await expect(picker).toBeHidden()
+  await expect(date).toBeFocused()
+  await endDate.click()
+  await editor.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(editor.getByLabel("标题")).toHaveValue("年末发布安排")
+  await expect(endDate).toBeFocused()
+  await date.click()
+  await picker.getByRole("button", { name: /2026年12月31日/ }).click()
+  await expect(date).toContainText("2026/12/31")
+  await expect(endDate).toContainText("2026/12/31")
+
+  const start = timeFields(editor, "开始时间")
+  await start.minutes.fill("15")
+  await start.hours.fill("23")
+  await expect(endDate).toContainText("2027/01/01")
+  const end = timeFields(editor, "结束时间")
+  await expect(end.hours).toHaveValue("00")
+  await expect(end.minutes).toHaveValue("15")
+  await end.minutes.press("ArrowUp")
+  await expect(end.minutes).toHaveValue("16")
+  await page.screenshot({ path: info.outputPath("event-time-picker.png"), animations: "disabled" })
+  await editor.getByRole("button", { name: "取消" }).click()
 })
 
 test("the compact calendar shows a new all-day event in month and week view", async ({ page }, info) => {
@@ -106,7 +221,14 @@ test("the compact calendar shows a new all-day event in month and week view", as
   await button(page, "添加日程").click()
   const editor = page.getByRole("dialog", { name: "新建日程" })
   await editor.getByLabel("标题").fill(title)
+  await expect(timeFields(editor, "结束时间").minutes).toBeInViewport()
   await editor.getByLabel("全天").check()
+  await expect(editor.getByRole("spinbutton")).toHaveCount(0)
+  await editor.getByRole("button", { name: /结束日期/ }).click()
+  const picker = page.getByRole("dialog", { name: "选择日期" })
+  await expect(picker.getByRole("button", { name: /2026年12月24日/ })).toBeDisabled()
+  await expect(picker.getByRole("button", { name: "返回" })).toBeInViewport()
+  await picker.getByRole("button", { name: "返回" }).click()
   await editor.getByRole("button", { name: "保存", exact: true }).click()
   const marked = grid.getByRole("button", { name: /12月25日.*1 项日程/ })
   await expect(marked).toHaveAttribute("aria-pressed", "true")
@@ -140,11 +262,19 @@ test("manual scheduling works without a suggestion and links back across a month
   await add.click()
   const editor = page.getByRole("dialog")
   await expect(editor.getByLabel("Title")).toHaveValue(subject)
-  await editor.getByLabel("Start time").fill("18:00")
-  await editor.getByLabel("End time").fill("17:00")
+  const start = timeFields(editor, "Start time")
+  const end = timeFields(editor, "End time")
+  await start.hours.fill("18")
+  await start.minutes.fill("00")
+  await end.hours.fill("17")
+  await end.minutes.fill("00")
   await expect(editor.getByRole("alert")).toBeVisible()
   await expect(button(page, "Save")).toBeDisabled()
-  await editor.getByLabel("End date").fill("2027-01-02")
+  await editor.getByRole("button", { name: /End date/ }).click()
+  const picker = page.getByRole("dialog", { name: "Choose date" })
+  await picker.getByRole("button", { name: "Next month" }).click()
+  await picker.getByRole("button", { name: /January 2, 2027/ }).click()
+  await expect(editor.getByRole("alert")).toBeHidden()
   await button(page, "Save").click()
   await button(page, "View event").click()
   const grid = page.locator(".ce-cal-grid")
