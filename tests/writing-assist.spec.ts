@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { Services } from "../src/services.gen"
+import { fulfillStream, pauseWriting, rpcPattern } from "./omni-stream"
 
 type Request = Services["mail.writing"]["input"]
 
@@ -7,8 +8,8 @@ type Request = Services["mail.writing"]["input"]
 // disk and no text leaves the browser for a model or mail provider.
 async function compose(page: Page, configured = true) {
   const requests: Request[] = []
-  await page.route("**/omniweb/v1/call", async (route) => {
-    const { id, method, params } = route.request().postDataJSON()
+  await page.route(rpcPattern, async (route) => {
+    const { method, params } = route.request().postDataJSON()
     if (method === "app.state") {
       const response = await route.fetch()
       const data = await response.json()
@@ -21,7 +22,7 @@ async function compose(page: Page, configured = true) {
     if (method !== "mail.writing") return route.continue()
     requests.push(params)
     const body = params.body.includes("local-image-") ? params.body : "**Ready**"
-    await route.fulfill({ json: { v: 1, id, result: { body, error: "" } } })
+    await fulfillStream(route, { body, error: "" })
   })
   await page.goto("/")
   await page.getByRole("radio", { name: /^(新邮件|New mail)$/ }).click()
@@ -44,6 +45,44 @@ test("AI writing opens model settings without changing the unsaved message", asy
   await settings.getByRole("button", { name: "关闭", exact: true }).click()
   await expect(body).toHaveText("还未完成")
   expect(requests).toEqual([])
+})
+
+test("streamed text is inert and errors restore the last editable result", async ({ page }, info) => {
+  const { body, dialog, open } = await compose(page)
+  const external: string[] = []
+  await page.route("https://tracker.example.invalid/**", (route) => {
+    external.push(route.request().url())
+    return route.abort()
+  })
+  await body.click()
+  await page.keyboard.insertText("Original draft")
+  await open.click()
+  const image = '<img src="https://tracker.example.invalid/pixel">'
+  const release = await pauseWriting(page, "polish", ["Draft ", image], { body: "**Final**", error: "" })
+  await dialog.getByRole("button", { name: "生成", exact: true }).click()
+  const preview = dialog.getByRole("region", { name: "生成预览" })
+  const editable = dialog.getByRole("textbox", { name: "生成结果" })
+  const apply = dialog.getByRole("button", { name: "替换正文" })
+  await expect(preview).toContainText("Draft " + image)
+  await expect(preview.locator("img")).toHaveCount(0)
+  await expect(editable).toHaveCount(0)
+  await expect(apply).toHaveCount(0)
+  await expect(body).toHaveText("Original draft")
+  await page.screenshot({ path: info.outputPath("stream-writing.png"), animations: "disabled" })
+  await release()
+  await expect(editable).toHaveValue("**Final**")
+  await editable.fill("My edits")
+  const fail = await pauseWriting(page, "polish", ["Incomplete"], { body: "", error: "模型暂时不可用" })
+  await dialog.getByRole("button", { name: "继续生成" }).click()
+  await expect(preview).toContainText("Incomplete")
+  await expect(apply).toBeDisabled()
+  await fail()
+  await expect(dialog.getByRole("alert")).toContainText("模型暂时不可用")
+  await expect(editable).toHaveValue("My edits")
+  await expect(body).toHaveText("Original draft")
+  await apply.click()
+  await expect(body).toHaveText("My edits")
+  expect(external).toEqual([])
 })
 
 test("only the selection goes to the model, with an editable preview and single undo", async ({

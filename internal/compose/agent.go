@@ -13,12 +13,21 @@ import (
 	"github.com/herlanai/omnix/pkg/llm"
 	"github.com/herlanai/omnix/pkg/session"
 	"github.com/herlanai/omnix/pkg/sysprompt"
+	"github.com/herlanai/omnix/pkg/tools"
 )
+
+type streamKey struct{}
+
+// WithStream delivers assistant text deltas serially as a provisional preview.
+// Only the complete, validated return value may be saved or acted on.
+func WithStream(ctx context.Context, emit func(string)) context.Context {
+	return context.WithValue(ctx, streamKey{}, emit)
+}
 
 // Only the current task belongs in the model's context. The chat store owns
 // the draft across turns. A new, in-memory log prevents snippets, addresses
 // or other messages from being replayed into a subsequent task.
-func completion(ctx context.Context, cfg Config, en english, prompt string, fields map[string]any) (string, error) {
+func completion(ctx context.Context, cfg Config, en english, prompt string, fields map[string]any, clock bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -31,10 +40,10 @@ func completion(ctx context.Context, cfg Config, en english, prompt string, fiel
 	if strings.TrimSpace(cfg.Model) == "" {
 		return "", errors.New(en.choose("请检查模型服务地址和模型名称", "Check your model URL and name."))
 	}
-	return runAgent(ctx, chatAdapter{cfg: cfg, en: en}, cfg.Model, prompt, string(input), en)
+	return runAgent(ctx, &chatAdapter{cfg: cfg, en: en}, cfg.Model, prompt, string(input), en, clock)
 }
 
-func runAgent(ctx context.Context, adapter llm.LLMAdapter, model, prompt, input string, en english) (string, error) {
+func runAgent(ctx context.Context, adapter llm.LLMAdapter, model, prompt, input string, en english, clock bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 
@@ -42,10 +51,25 @@ func runAgent(ctx context.Context, adapter llm.LLMAdapter, model, prompt, input 
 	log := session.NewSessionLog(id)
 	system := sysprompt.New()
 	system.Register("mail", 100, prompt)
-	// Mail content is untrusted. The model can propose text only. Sending has
-	// its own approval pipeline in the service, never registered with this agent.
-	a := agent.NewAgent(id, log, system, nil, adapter, agent.AgentOptions{Model: model, MaxSteps: 1})
+	// Never share the service's separate, confirmation-only sending pipeline.
+	opts := agent.AgentOptions{Model: model, MaxSteps: 1, MaxToolCallsPerStep: 1}
+	var pipeline *tools.Pipeline
+	if clock {
+		opts.MaxSteps = 2
+		pipeline = tools.NewPipeline().WithTool(tools.NewCurrentTimeTool())
+		system.Register("clock", 110, clockPrompt(en, time.Now()))
+	}
+	a := agent.NewAgent(id, log, system, pipeline, adapter, opts)
 	defer a.Dispose()
+	if clock {
+		a.SetPreStep(func(_ context.Context, _, step uint64, input []agent.UserMessage) (agent.PreStepDecision, error) {
+			decision := agent.EnterPreStep(input...)
+			if step > 1 {
+				decision.AllowedTools = []string{} // Final text only.
+			}
+			return decision, nil
+		})
+	}
 	a.SetRunContext(ctx, 0)
 	if err := a.Run(input); err != nil {
 		return "", incomplete(en)

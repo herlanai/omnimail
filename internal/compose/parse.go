@@ -11,13 +11,15 @@ type edit struct {
 }
 
 const (
-	addressPattern = "[a-zA-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+"
+	addressPrefix  = "[a-zA-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@"
+	addressPattern = addressPrefix + "[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+"
 	trimMarks      = " \t\r\n,，。？！?!；;:：、"
 )
 
 var (
-	addressRE = regexp.MustCompile(addressPattern)
-	fromRE    = regexp.MustCompile(`(?i)(?:使用|用|从|通过|换用|改用|发件(?:人|账号|邮箱|地址|箱)|from\b)` +
+	addressRE       = regexp.MustCompile(addressPattern)
+	addressPrefixRE = regexp.MustCompile("^" + addressPrefix)
+	fromRE          = regexp.MustCompile(`(?i)(?:使用|用|从|通过|换用|改用|发件(?:人|账号|邮箱|地址|箱)|from\b)` +
 		`\s*(?:是|为|用|改成|改为|换成|[:：])?\s*(?:我的?|这个)?\s*[<「“]?(` +
 		addressPattern + `|[\p{Han}a-zA-Z0-9_-]{1,24}?(?:邮箱|账号|账户))` +
 		`\s*[>」”]?\s*(?:这个|的)?(?:邮箱|账号|账户)?(?:来)?(?:发送|发出|发信|写信|写)?`)
@@ -146,7 +148,9 @@ func recipient(req Request, d *Draft, s string) string {
 			name = contact.Name
 		}
 	}
-	if name != "" {
+	// Even an incomplete address like “alex@” must not resolve to a
+	// different contact named “alex”. Keep later addresses in prose alone.
+	if name != "" && !addressPrefixRE.MatchString(s[start:]) {
 		rest := strings.TrimSpace(s[start+len(name):])
 		if strings.HasPrefix(rest, "和") || strings.HasPrefix(rest, "、") {
 			d.To = ""

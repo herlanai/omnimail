@@ -45,7 +45,7 @@ func TestOmniXTurn(t *testing.T) {
 				emit(llm.StreamChunk{Kind: llm.ChunkDone})
 				return llm.Usage{}, nil
 			})
-			got, err := runAgent(ctx, adapter, "mail-test", "task", "selected text", true)
+			got, err := runAgent(ctx, adapter, "mail-test", "task", "selected text", true, false)
 			if mode == "complete" {
 				if err != nil || got != "first second" {
 					t.Fatalf("finalized turn: %q %v", got, err)
@@ -75,7 +75,8 @@ func TestReaderTasks(t *testing.T) {
 					Tools    []any
 					Messages []struct{ Role, Content string }
 				}
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) != 2 || len(req.Tools) != 0 {
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) != 2 ||
+					(tc.mode == "reply" && len(req.Tools) != 1) || (tc.mode != "reply" && len(req.Tools) != 0) {
 					t.Error("unexpected model request")
 					return
 				}

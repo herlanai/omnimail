@@ -1,6 +1,6 @@
 import { Button, Surface } from "@openvibekit/ceraui"
 import { Check, PenLine, Reply, Send, Sparkles } from "lucide-react"
-import { call, writeLetter, type Letter } from "./api"
+import { streamCall, writeLetter, type Letter } from "./api"
 import type { ComposerSnapshot } from "./ComposePane"
 import { feedback } from "./feedback"
 import { useLocale } from "./locale"
@@ -19,7 +19,12 @@ export type ReplyThread = {
 
 // The editor owns the envelope, original quote and attachments. The model
 // receives only the original plain text, draft prose and requested change.
-export async function draftReply(snapshot: ComposerSnapshot, request: string, en: boolean) {
+export async function draftReply(
+  snapshot: ComposerSnapshot,
+  request: string,
+  en: boolean,
+  onPreview: (text: string) => void,
+) {
   const reply = snapshot.reply
   if (!reply) throw new Error(en ? "Reopen the original reply." : "请重新打开原回复。")
   const current = reply.text.trim()
@@ -47,7 +52,7 @@ export async function draftReply(snapshot: ComposerSnapshot, request: string, en
         : "原信或写作要求过长，请缩短后重试。",
     )
   }
-  const { body } = await call("mail.writing", task)
+  const { body } = await streamCall("mail.writing", task, onPreview)
   if (!body.trim()) throw new Error(en ? "No reply was generated." : "没有生成回复，请重试。")
   const letter: Letter = reply.build(body)
   const saved = await writeLetter(letter, false)

@@ -130,7 +130,7 @@ func RewriteWithSources(ctx context.Context, cfg Config, mode, body, instruction
 	if mode != "custom" && strings.TrimSpace(body) == "" {
 		return "", nil, errors.New(en.choose("请先输入邮件正文。", "Enter an email body first."))
 	}
-	raw, err := completion(ctx, cfg, en, prompt+task, input)
+	raw, err := completion(ctx, cfg, en, prompt+task, input, mode == "custom" || mode == "reply")
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 		return "", nil, errors.New(en.choose("写作已取消或超时。", "Writing was canceled or timed out."))
 	}

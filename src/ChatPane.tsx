@@ -3,6 +3,7 @@ import { Button, IconButton, Popover, Surface, Input } from "@openvibekit/ceraui
 import {
   ArrowUp,
   AtSign,
+  BookUser,
   CalendarDays,
   Check,
   ChevronRight,
@@ -18,12 +19,13 @@ import {
   ShieldCheck,
   Sparkles,
   WandSparkles,
-  X,
 } from "lucide-react"
 import { call, getError, type Chat, type Draft, type Session } from "./api"
 import { CopyButton, Sender } from "./shared"
 import { useLocale } from "./locale"
 import { feedback } from "./feedback"
+import { filterContacts } from "./contacts"
+import { useContactMentions } from "./ContactMentions"
 import { ReplyCard, type ReplyThread } from "./ReplyChat"
 
 const suggestions = [
@@ -78,10 +80,10 @@ function Recipient({
   const add = t("添加收件人", "Add recipient")
   const [name, setName] = useState("")
   const [error, setError] = useState("")
-  async function update(name: string, email: string, remove: boolean) {
+  async function saveContact(name: string, email: string) {
     setError("")
     try {
-      await call("contact.update", { owner: session.account.email, name, email, remove })
+      await call("contact.update", { owner: session.account.email, name, email, remove: false })
       await session.refresh()
       return true
     } catch (e) {
@@ -105,11 +107,24 @@ function Recipient({
     >
       {(close) => (
         <>
-          <h4>{add}</h4>
+          <div className="recipient-title">
+            <h4>{add}</h4>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                close()
+                session.openContacts()
+              }}
+            >
+              <BookUser size={15} />
+              {t("管理联系人", "Manage contacts")}
+            </Button>
+          </div>
           <form
             onSubmit={async (e) => {
               e.preventDefault()
-              if (name.trim() && !(await update(name, address, false))) return
+              if (name.trim() && !(await saveContact(name, address))) return
               insert(address)
               setAddress("")
               setName("")
@@ -145,8 +160,8 @@ function Recipient({
             </IconButton>
           </form>
           {error && <p role="alert">{error}</p>}
-          {session.state.contacts
-            ?.filter((p) => !p.example || session.account.local)
+          {filterContacts(session.state.contacts ?? [], address || name)
+            .filter((p) => !p.example || session.account.local)
             .map((p) => (
               <div className="contact-row" key={p.email}>
                 <button
@@ -160,16 +175,6 @@ function Recipient({
                   <span>{p.name}</span>
                   <small>{p.email}</small>
                 </button>
-                {!p.example && (
-                  <IconButton
-                    aria-label={t("移除联系人 ", "Remove contact ") + p.name}
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => update(p.name, p.email, true)}
-                  >
-                    <X size={14} />
-                  </IconButton>
-                )}
               </div>
             ))}
         </>
@@ -241,6 +246,7 @@ export type ChatPaneProps = {
   text: string
   setText: (s: string) => void
   submit: (value: string) => void
+  preview: string
   pending: string
   drafts: () => void
   compose: (chat: Chat, reviewSend: boolean) => void
@@ -253,6 +259,7 @@ export function ChatPane({
   setText,
   submit,
   pending,
+  preview,
   drafts,
   compose,
 }: ChatPaneProps) {
@@ -303,6 +310,11 @@ export function ChatPane({
     } else box.scrollTop = box.scrollHeight
   }, [chat, reply?.thread, pending])
   useLayoutEffect(() => {
+    const box = history.current
+    if (preview && box && box.scrollHeight - box.clientHeight - box.scrollTop < 120)
+      box.scrollTop = box.scrollHeight
+  }, [preview])
+  useLayoutEffect(() => {
     const el = area.current
     if (!el) return
     function size() {
@@ -314,6 +326,13 @@ export function ChatPane({
     window.addEventListener("resize", size)
     return () => window.removeEventListener("resize", size)
   }, [text, welcome])
+  const mentions = useContactMentions(
+    area,
+    session,
+    reply?.thread.from ?? session.account.email,
+    text,
+    setText,
+  )
   function send(value: string) {
     if (active) return
     if (!value.trim()) {
@@ -346,8 +365,8 @@ export function ChatPane({
           <h1>{t("今天想给谁写信？", "Who would you like to email?")}</h1>
           <p>
             {t(
-              "告诉我收件人和想说的话，我来帮你写好草稿。",
-              "Tell me who it’s for and what you want to say. I’ll draft it for you.",
+              "输入 @ 选择联系人，告诉我想说的话，我来起草。",
+              "Type @ to choose a contact and tell me what you’d like to say.",
             )}
           </p>
         </div>
@@ -379,7 +398,11 @@ export function ChatPane({
                 <div className="user-bubble">{pending}</div>
                 <div className="answer thinking">
                   <Sparkles size={18} />
-                  {t("正在整理你的想法…", "Working on your draft…")}
+                  {preview ? (
+                    <span className="chat-preview">{preview}</span>
+                  ) : (
+                    t("正在整理你的想法…", "Working on your draft…")
+                  )}
                 </div>
               </div>
             )}
@@ -439,15 +462,17 @@ export function ChatPane({
                       : t("继续补充信息，或告诉我想怎么修改…", "Add details or tell me what to change…")
               }
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              {...mentions.input}
               disabled={active}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                if (mentions.handleKey(e)) return
+                if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault()
                   send(text)
                 }
               }}
             />
+            {mentions.menu}
             <div className="composer-tools">
               {reply ? (
                 <span className="reply-from">

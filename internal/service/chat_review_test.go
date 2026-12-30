@@ -18,11 +18,16 @@ func TestChatOmniXToConfirmedSend(t *testing.T) {
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Model    string
+			Stream   bool
 			Messages []struct{ Role, Content string }
-			Tools    []any
+			Tools    []struct {
+				Type     string
+				Function struct{ Name string }
+			}
 		}
 		if r.URL.Path != "/v1/chat/completions" || r.Method != "POST" || json.NewDecoder(r.Body).Decode(&req) != nil ||
-			req.Model != "omni-test" || len(req.Messages) != 2 || len(req.Tools) != 0 {
+			req.Model != "omni-test" || !req.Stream || len(req.Messages) != 2 || len(req.Tools) != 1 ||
+			req.Tools[0].Type != "function" || req.Tools[0].Function.Name != "get_current_time" {
 			t.Error("unexpected model request")
 			w.WriteHeader(400)
 			return

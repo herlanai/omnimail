@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { fulfillStream, rpcPattern } from "./omni-stream"
 import type { Services } from "../src/services.gen"
 
 test("switching to chat continues one reply, preserves the quote and asks before sending", async ({
@@ -8,7 +9,7 @@ test("switching to chat continues one reply, preserves the quote and asks before
   const saved: Services["mail.compose"]["input"][] = []
   const sends: string[] = []
   const output = ["明天下午两点方便，我们一起看看新版首页吧。", "明天下午两点见！"]
-  await page.route("**/omniweb/v1/call", async (route) => {
+  await page.route(rpcPattern, async (route) => {
     const { method, id, params } = route.request().postDataJSON()
     const respond = (result: unknown) => route.fulfill({ json: { v: 1, id, result } })
     if (method === "app.state") {
@@ -21,7 +22,7 @@ test("switching to chat continues one reply, preserves the quote and asks before
     }
     if (method === "mail.writing") {
       tasks.push(params)
-      return respond({ body: output[tasks.length - 1], error: "" })
+      return fulfillStream(route, { body: output[tasks.length - 1], error: "" })
     }
     if (method === "mail.compose") {
       saved.push(params)

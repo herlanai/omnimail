@@ -13,6 +13,7 @@ import {
 } from "@openvibekit/ceraui"
 import {
   ArrowLeft,
+  BookUser,
   CalendarDays,
   PenLine,
   Command,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react"
 import {
   call,
+  streamCall,
   getError,
   type Account,
   type Chat,
@@ -42,7 +44,7 @@ import {
 import { chatTitle, Locale, useLanguage, useLocale } from "../locale"
 import { Settings } from "../Settings"
 import { ChatPane } from "../ChatPane"
-import type { ComposerSnapshot } from "../ComposePane"
+import type { ComposerHandle } from "../ComposePane"
 import { draftReply, type ReplyThread } from "../ReplyChat"
 import { MailPane, type PendingRead } from "../MailPane"
 import { FolderNavigation } from "../FolderNavigation"
@@ -55,6 +57,7 @@ import mark from "../../assets/mark.png"
 
 export const Route = createFileRoute("/")({ component: App })
 const CalendarPane = lazy(() => import("../CalendarPane"))
+const ContactBook = lazy(() => import("../ContactBook"))
 const ComposePane = lazy(() => import("../ComposePane"))
 type EditorDraft = { initial: Letter; reviewSend: boolean; original?: string; recovery?: Delivery }
 
@@ -128,12 +131,17 @@ function App() {
   const [state, setState] = useState<State>()
   useNativeFullscreen(state?.desktop)
   const [selectedSection, setSelectedSection] = useState<"chat" | "compose" | Folder>("chat")
-  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [page, setPage] = useState<
+    { kind: "calendar" } | { kind: "contacts"; owner: string; sender?: { name: string; email: string } }
+  >()
+  const calendarOpen = page?.kind === "calendar"
+  const contacts = page?.kind === "contacts" ? page : undefined
   const [calendarSelection, setCalendarSelection] = useState<{ date: string; id?: string }>()
   const [calendarRevision, updateCalendar] = useState(0)
   const [dismissed] = useState(() => new Set<string>())
   const [chat, setChat] = useState<Chat | null>(null)
   const [text, setText] = useState("")
+  const [preview, setPreview] = useState("")
   const [pending, setPending] = useState("")
   const [error, setError] = useState("")
   const [settings, setSettings] = useState<SettingsTab | null>(null)
@@ -143,7 +151,7 @@ function App() {
   const [remove, setRemove] = useState<Chat | null>(null)
   const [writing, setWriting] = useState(false)
   const [composing, setComposing] = useState<(EditorDraft & { key: number }) | null>(null)
-  const snapshot = useRef<(() => ComposerSnapshot) | null>(null)
+  const snapshot = useRef<ComposerHandle | null>(null)
   const [reply, setReply] = useState<ReplyThread>()
   const [replyInput, setReplyInput] = useState("")
   const [dirty, setDirty] = useState(false)
@@ -191,8 +199,12 @@ function App() {
     if (mailTarget && (!browsing || account?.email !== mailTarget.email)) setMailTarget(undefined)
   }, [browsing, account?.email, mailTarget])
 
+  useEffect(() => {
+    if (contacts && !state?.accounts?.some((a) => a.email === contacts.owner)) setPage(undefined)
+  }, [contacts, state?.accounts])
+
   function setSection(next: typeof selectedSection) {
-    setCalendarOpen(false)
+    setPage(undefined)
     setSelectedSection(next)
   }
   function selectDay(date: string, id?: string) {
@@ -268,7 +280,7 @@ function App() {
       if (e.key === "Escape") {
         if (!document.querySelector("dialog[open]")) {
           if (drawer) setDrawer(false)
-          else setCalendarOpen(false)
+          else setPage(undefined)
         }
         return
       }
@@ -342,7 +354,7 @@ function App() {
   }
   function showChat() {
     if (section === "compose") {
-      const current = snapshot.current?.()
+      const current = snapshot.current?.capture()
       const context = current?.reply
       if (current && context && state?.accounts?.some((a) => a.email === current.letter.from)) {
         const { from, to, subject } = current.letter
@@ -393,7 +405,7 @@ function App() {
         return
       }
     }
-    const current = snapshot.current?.()
+    const current = snapshot.current?.capture()
     if (
       !current?.reply ||
       current.letter.from !== reply.from ||
@@ -411,7 +423,7 @@ function App() {
     setError("")
     setReplyInput("")
     try {
-      const { letter, body, warning } = await draftReply(current, request, en)
+      const { letter, body, warning } = await draftReply(current, request, en, setPreview)
       setReply({
         ...reply,
         body,
@@ -427,6 +439,7 @@ function App() {
       setError(getError(e))
       setReplyInput(request)
     } finally {
+      setPreview("")
       setPending("")
     }
   }
@@ -448,7 +461,8 @@ function App() {
   async function preferences(change: Partial<State["prefs"]>) {
     if (!state) return
     const prefs = { ...state.prefs, ...change }
-    setState({ ...state, prefs })
+    // Never show the previous account's contacts during an optimistic switch.
+    setState({ ...state, prefs, contacts: prefs.email === state.prefs.email ? state.contacts : null })
     try {
       await call("app.preferences", prefs)
       if (change.email) await refresh()
@@ -462,9 +476,10 @@ function App() {
     setMailTarget(undefined)
     if (section === "chat" && (chat?.saved || reply)) {
       reset()
-      if (calendarOpen) setCalendarOpen(true)
+      if (calendarOpen) setPage(page)
     }
     setDrawer(false)
+    if (contacts) setPage({ kind: "contacts", owner: email })
     void preferences({ email })
   }
   function saved(c: Chat) {
@@ -497,7 +512,11 @@ function App() {
     setError("")
     setText("")
     try {
-      const result = await call("mail.chat", { email: account.email, text: value, id: chat?.id })
+      const result = await streamCall(
+        "mail.chat",
+        { email: account.email, text: value, id: chat?.id },
+        setPreview,
+      )
       if (result.chat) {
         saved(result.chat)
         if (result.reviewSend) openChatDraft(result.chat, true)
@@ -506,6 +525,7 @@ function App() {
       setError(getError(e))
       setText(value)
     } finally {
+      setPreview("")
       setPending("")
     }
   }
@@ -547,10 +567,19 @@ function App() {
     state,
     select,
     refresh,
+    openContacts: (sender) => {
+      setDrawer(false)
+      // Use the visible sender without serializing the editor's rich text or images.
+      let owner = account.email
+      if (!calendarOpen && section === "compose") {
+        owner = snapshot.current?.from ?? composing?.initial.from ?? owner
+      } else if (!calendarOpen && section === "chat" && reply) owner = reply.from
+      setPage({ kind: "contacts", owner, sender })
+    },
     calendar: {
       show: (event) => {
         selectDay(event.date, event.id)
-        setCalendarOpen(true)
+        setPage({ kind: "calendar" })
       },
       select: selectDay,
       revision: calendarRevision,
@@ -562,7 +591,17 @@ function App() {
     },
   }
   const { glaze, dark } = state.prefs
-  const current = calendarOpen ? t("日历", "Calendar") : folderName(account, section, en)
+  const addingSender =
+    contacts?.sender &&
+    contacts.owner === state.prefs.email &&
+    !state.contacts?.some((p) => p.email.toLowerCase() === contacts.sender!.email.toLowerCase())
+  const visiblePage = !addingSender && page
+  const current =
+    !addingSender && contacts
+      ? t("通讯录", "Contacts")
+      : calendarOpen
+        ? t("日历", "Calendar")
+        : folderName(account, section, en)
   const targeted = mailTarget?.folder === section && mailTarget.email === account.email
   // Arrival and send events only affect specific views. A bulk action can
   // affect any open folder in the account, including overlapping local stars.
@@ -625,7 +664,7 @@ function App() {
               <FolderNavigation
                 key={account.email}
                 session={session}
-                active={calendarOpen ? "calendar" : section}
+                active={page?.kind ?? section}
                 open={openFolder}
                 disabled={busy}
                 notify={setNotice}
@@ -671,9 +710,7 @@ function App() {
                   <div key={c.id} className="history-item">
                     <button
                       className="nav-row history"
-                      aria-current={
-                        !calendarOpen && section === "chat" && c.id === chat?.id ? "page" : undefined
-                      }
+                      aria-current={!page && section === "chat" && c.id === chat?.id ? "page" : undefined}
                       disabled={busy}
                       onClick={() => openChat(c)}
                       title={chatTitle(c, en)}
@@ -701,7 +738,7 @@ function App() {
               <Sender session={session} profile disabled={busy} />
             </div>
           </aside>
-          <main data-calendar={calendarOpen}>
+          <main data-calendar={calendarOpen} data-page={visiblePage ? visiblePage.kind : undefined}>
             <header className="topbar" data-omnigo-drag="">
               <IconButton
                 variant="ghost"
@@ -722,8 +759,8 @@ function App() {
                 <Menu size={20} />
               </IconButton>
               <div className="bar-line" />
-              {calendarOpen ? (
-                <Button variant="ghost" size="sm" onClick={() => setCalendarOpen(false)}>
+              {visiblePage ? (
+                <Button className="page-back" variant="ghost" size="sm" onClick={() => setPage(undefined)}>
                   <ArrowLeft size={17} />
                   {section === "chat"
                     ? t("返回对话", "Back to chat")
@@ -770,14 +807,26 @@ function App() {
               )}
               <div className="spacer" />
               <IconButton
-                className="calendar-toggle"
+                variant="ghost"
+                size="sm"
+                title={t("通讯录", "Contacts")}
+                aria-label={t("通讯录", "Contacts")}
+                className="page-toggle"
+                aria-pressed={!!contacts}
+                disabled={busy}
+                onClick={() => (contacts ? setPage(undefined) : session.openContacts())}
+              >
+                <BookUser size={19} />
+              </IconButton>
+              <IconButton
+                className="calendar-toggle page-toggle"
                 variant="ghost"
                 size="sm"
                 aria-label={t("日历", "Calendar")}
                 title={t("日历", "Calendar")}
                 aria-pressed={calendarOpen}
                 disabled={busy}
-                onClick={() => setCalendarOpen(!calendarOpen)}
+                onClick={() => setPage(calendarOpen ? undefined : { kind: "calendar" })}
               >
                 <CalendarDays size={19} />
               </IconButton>
@@ -829,7 +878,7 @@ function App() {
                 ))}
               </div>
             )}
-            {calendarOpen && (
+            {page && (
               <Suspense
                 fallback={
                   <div className="empty">
@@ -837,28 +886,42 @@ function App() {
                   </div>
                 }
               >
-                <CalendarPane
-                  key={account.email}
-                  email={account.email}
-                  day={calendarSelection?.date ?? localDay()}
-                  selectedId={calendarSelection?.id}
-                  select={selectDay}
-                  revision={calendarRevision}
-                  changed={() => updateCalendar((v) => v + 1)}
-                  openMail={(folder, id) => {
-                    if (!folderName(account, folder, en)) {
-                      setNotice(t("找不到原邮件所在的文件夹。", "The original folder is unavailable."))
-                      return
-                    }
-                    openFolder(folder as Folder, { email: account.email, id })
-                  }}
-                />
+                {contacts ? (
+                  <ContactBook
+                    key={contacts.owner}
+                    session={session}
+                    owner={contacts.owner}
+                    sender={contacts.sender}
+                    close={() => setPage(undefined)}
+                    write={(to) => {
+                      setPage(undefined)
+                      startLetter({ from: contacts.owner, to, subject: "", body: "" })
+                    }}
+                  />
+                ) : (
+                  <CalendarPane
+                    key={account.email}
+                    email={account.email}
+                    day={calendarSelection?.date ?? localDay()}
+                    selectedId={calendarSelection?.id}
+                    select={selectDay}
+                    revision={calendarRevision}
+                    changed={() => updateCalendar((v) => v + 1)}
+                    openMail={(folder, id) => {
+                      if (!folderName(account, folder, en)) {
+                        setNotice(t("找不到原邮件所在的文件夹。", "The original folder is unavailable."))
+                        return
+                      }
+                      openFolder(folder as Folder, { email: account.email, id })
+                    }}
+                  />
+                )}
               </Suspense>
             )}
             {composing && (
               <Suspense
                 fallback={
-                  !calendarOpen && section === "compose" ? (
+                  !page && section === "compose" ? (
                     <div className="empty">
                       <Spinner />
                     </div>
@@ -871,7 +934,7 @@ function App() {
                   initial={composing.initial}
                   restored={composing.recovery?.content}
                   reviewSend={composing.reviewSend}
-                  active={!calendarOpen && section === "compose"}
+                  active={!page && section === "compose"}
                   session={session}
                   dirty={dirty}
                   onDirty={setDirty}
@@ -891,7 +954,7 @@ function App() {
             )}
             {section === "chat" ? (
               <ChatPane
-                {...{ session, pending }}
+                {...{ session, pending, preview }}
                 chat={reply ? null : chat}
                 text={reply ? replyInput : text}
                 setText={reply ? setReplyInput : setText}

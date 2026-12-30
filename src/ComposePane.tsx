@@ -3,11 +3,24 @@ import { Button, Dialog, IconButton, Surface } from "@openvibekit/ceraui"
 import { EditorContent, useEditor, type Editor, type JSONContent } from "@tiptap/react"
 import { extensions, isMarkdown, initialBody, mailBody, mailQuote, replyDocument } from "./mail-format"
 import { EditorTools } from "./EditorTools"
-import { Paperclip, FileText, X, Send, Check, ShieldCheck, ArrowLeft, Trash2, Settings2 } from "lucide-react"
+import {
+  BookUser,
+  Paperclip,
+  FileText,
+  X,
+  Send,
+  Check,
+  ShieldCheck,
+  ArrowLeft,
+  Trash2,
+  Settings2,
+} from "lucide-react"
 import { getError, writeLetter, type Session, type Letter } from "./api"
 import { useLocale } from "./locale"
 import { Sender } from "./shared"
 import { feedback } from "./feedback"
+import { useContacts } from "./contacts"
+import { ContactPicker } from "./ContactPicker"
 import type { Submission } from "./Outbox"
 import "./compose.css"
 
@@ -16,11 +29,13 @@ export type ComposerSnapshot = {
   reply?: { original: string; text: string; quote: string; build: (plainText: string) => Letter }
 }
 
+export type ComposerHandle = { from: string; capture: () => ComposerSnapshot }
+
 type Props = {
   initial: Letter
   restored?: JSONContent
   onSend: (submission: Submission) => void
-  snapshot?: RefObject<(() => ComposerSnapshot) | null>
+  snapshot?: RefObject<ComposerHandle | null>
   reviewSend: boolean
   session: Session
   active: boolean
@@ -92,6 +107,7 @@ export default function ComposePane({
   const { t, en } = useLocale()
   const [draft, setDraft] = useState(initial)
   const [cc, setCc] = useState(!!(initial.cc || initial.bcc))
+  const [picking, setPicking] = useState(false)
   const [error, setError] = useState("")
   const [warning, setWarning] = useState("")
   const [confirm, setConfirm] = useState<"send" | "discard" | null>(null)
@@ -100,6 +116,8 @@ export default function ComposePane({
   const fileInput = useRef<HTMLInputElement>(null)
   const to = useRef<HTMLInputElement>(null)
   const account = session.state.accounts?.find((a) => a.email === draft.from)
+  const directory = useContacts(session, draft.from)
+  const chooseContacts = t("从通讯录选择收件人", "Choose recipients from contacts")
   const files = draft.attachments ?? []
   const busy = !!working
   const saved = !!draft.id && !dirty
@@ -145,7 +163,7 @@ export default function ComposePane({
   })
   useLayoutEffect(() => {
     if (!snapshot || !editor) return
-    snapshot.current = () => capture(editor, draft)
+    snapshot.current = { from: draft.from, capture: () => capture(editor, draft) }
     return () => {
       snapshot.current = null
     }
@@ -349,15 +367,26 @@ export default function ComposePane({
             placeholder={t("填写邮箱地址，多个地址用逗号分隔", "Add recipients, separated by commas")}
             onChange={(e) => change({ to: e.target.value })}
           />
-          {session.account.email === draft.from && (
+          {account && (
             <datalist id="recipients">
-              {session.state.contacts?.map((c) => (
+              {directory.contacts.map((c) => (
                 <option key={c.email} value={c.email}>
                   {c.name}
                 </option>
               ))}
             </datalist>
           )}
+          <IconButton
+            size="sm"
+            variant="ghost"
+            aria-label={chooseContacts}
+            title={chooseContacts}
+            aria-haspopup="dialog"
+            disabled={busy || !account}
+            onClick={() => setPicking(true)}
+          >
+            <BookUser size={17} />
+          </IconButton>
           <button
             type="button"
             disabled={busy}
@@ -480,6 +509,20 @@ export default function ComposePane({
         <ShieldCheck size={14} />
         {reviewSend ? t("对话草稿 · ", "Chat draft · ") + sendNote : sendNote}
       </p>
+      {picking && active && account && (
+        <ContactPicker
+          key={draft.from}
+          title={chooseContacts}
+          directory={directory}
+          draft={draft}
+          close={() => setPicking(false)}
+          add={(field, value) => {
+            change({ [field]: value })
+            if (field !== "to") setCc(true)
+            setPicking(false)
+          }}
+        />
+      )}
       {confirm && (
         <Dialog
           open

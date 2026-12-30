@@ -32,6 +32,7 @@ var client embed.FS
 type bindings struct {
 	web      *omniweb.Router
 	events   *omniweb.Events
+	streams  *omniweb.Streams
 	outbox   *outbox
 	publish  func(service.MailUpdate) (omniweb.EventDelivery, error)
 	outgoing func(outgoingUpdate) (omniweb.EventDelivery, error)
@@ -60,7 +61,12 @@ type ReaderRequest struct {
 }
 
 func register(ctx context.Context, s *service.Service) *bindings {
-	b := &bindings{web: omniweb.NewRouter(0, 0), events: omniweb.NewEvents(), outbox: newOutbox(ctx, s.Send)}
+	b := &bindings{
+		web:     omniweb.NewRouter(0, 0),
+		events:  omniweb.NewEvents(),
+		streams: omniweb.NewStreams(0),
+		outbox:  newOutbox(ctx, s.Send),
+	}
 	publish, err := omniweb.RegisterEvent[service.MailUpdate](b.events, "mail.updated", "")
 	if err != nil {
 		panic(err)
@@ -75,6 +81,7 @@ func register(ctx context.Context, s *service.Service) *bindings {
 	bind(b, "calendar.list", s.ListEvents)
 	bind(b, "calendar.save", s.SaveEvent)
 	bind(b, "calendar.delete", s.DeleteEvent)
+	bind(b, "contact.list", s.ListContacts)
 	bind(b, "contact.update", s.Contact)
 	bind(b, "account.connect", s.Connect)
 	bind(b, "account.test", s.TestAccount)
@@ -112,12 +119,12 @@ func register(ctx context.Context, s *service.Service) *bindings {
 		}
 		return service.Status{}
 	})
-	bind(b, "mail.chat", s.Chat)
+	bindWriting(b, "mail.chat", s.Chat)
 	bind(b, "mail.save", s.Save)
 	bind(b, "mail.compose", s.Compose)
 	bind(b, "mail.send", b.outbox.start)
 	bind(b, "mail.receipt", b.outbox.receipt)
-	bind(b, "mail.writing", s.Writing)
+	bindWriting(b, "mail.writing", s.Writing)
 	bind(b, "mail.action", s.Action)
 	bind(b, "mail.folder", s.Folder)
 	bind(b, "mail.readFolder", s.ReadFolder)
@@ -195,7 +202,7 @@ func run() error {
 	}
 	if *contracts {
 		b := register(context.Background(), &service.Service{})
-		data, err := omniweb.GenerateTypeScriptWithEvents(b.web, b.events)
+		data, err := omniweb.GenerateTypeScriptContracts(b.web, b.events, b.streams)
 		if err != nil {
 			return err
 		}
@@ -276,7 +283,7 @@ func run() error {
 		Window: mailWindow(omnigo.WindowOptions{
 			URL: "/", Width: 1280, Height: 820, MinWidth: 780, MinHeight: 560,
 		}),
-		Registrations: b.desktop, Events: b.events,
+		Registrations: b.desktop, Events: b.events, Streams: b.streams,
 		OnReady: func(app *omnigo.Application) {
 			watch()
 			watcher.Go(func() {
@@ -299,7 +306,9 @@ func serve(b *bindings, assets fs.FS, port int, dev bool) error {
 	if dev {
 		origins = append(origins, "http://127.0.0.1:5186")
 	}
-	api, err := omniweb.NewHTTP(b.web, omniweb.HTTPOptions{Host: host, Origins: origins, Events: b.events})
+	api, err := omniweb.NewHTTP(b.web, omniweb.HTTPOptions{
+		Host: host, Origins: origins, Events: b.events, Streams: b.streams,
+	})
 	if err != nil {
 		return err
 	}

@@ -12,11 +12,20 @@ const draftFolder = (page: Page) =>
 async function rpc(page: Page, method: string, action: () => Promise<void>) {
   const [response] = await Promise.all([
     page.waitForResponse(
-      (r) => r.url().endsWith("/omniweb/v1/call") && r.request().postDataJSON().method === method,
+      (r) =>
+        r.url().endsWith(method === "mail.chat" ? "/omniweb/v1/stream" : "/omniweb/v1/call") &&
+        r.request().postDataJSON().method === method,
     ),
     action(),
   ])
   expect(response.ok()).toBeTruthy()
+  if (method === "mail.chat") {
+    // Chrome discards a consumed stream body. Wait for the client to apply
+    // the final result and verify the rendered draft in each scenario.
+    await expect(prompt(page)).toBeEnabled()
+    await expect(page.locator("main > [role=alert]")).toHaveCount(0)
+    return
+  }
   const { error, result } = await response.json()
   expect(error).toBeFalsy()
   expect(result.error).toBeFalsy()

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/herlanai/omnimail/internal/compose"
 	"github.com/herlanai/omnimail/internal/mailbox"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -36,7 +35,7 @@ func (systemAccount) TableName() string { return "accounts" }
 // Chat history can contain draft prose, so keep it out of the system database.
 type workspace struct {
 	AccountSet string
-	Contacts   map[string][]compose.Address
+	Contacts   map[string][]Contact
 	Categories map[string]map[string]string `json:",omitempty"`
 	Folders    map[string][]MailFolder      `json:",omitempty"`
 	Pins       map[string]map[string]bool   `json:",omitempty"`

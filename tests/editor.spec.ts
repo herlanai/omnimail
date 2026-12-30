@@ -125,6 +125,8 @@ test("keyboard slash menu, paragraph picker and table editing work in the same l
   await tools.getByRole("button", { name: "编辑表格" }).click()
   await page.getByRole("button", { name: "下方插行" }).click()
   await expect(table.locator("tr")).toHaveCount(4)
+  // Tiptap restores focus on the next animation frame after inserting the row.
+  await expect(body).toBeFocused()
   const letter = await saveAndReopen("分工表手稿")
   expect(letter.markdown).toContain("### 分工安排")
   expect(letter.markdown).toMatch(/\|\s*负责人\s*\|/)

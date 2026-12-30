@@ -129,6 +129,15 @@
 .byline button:hover {
   color: var(--ce-ink);
 }
+.byline button.sender-contact {
+  align-self: center;
+  margin: -2px 0 -2px -5px;
+  padding: 5px;
+  border-radius: 8px;
+}
+.sender-contact:hover {
+  background: var(--ce-recess);
+}
 .byline button span {
   overflow: hidden;
   text-overflow: ellipsis;

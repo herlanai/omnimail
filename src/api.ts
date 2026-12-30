@@ -1,6 +1,7 @@
-import { OmniWebClient, OmniWebError } from "@omnigo/client"
+import { OmniWebClient, OmniWebError, OmniWebStreams } from "@omnigo/client"
 import { feedback } from "./feedback"
-import type { Services } from "./services.gen"
+import { streamPreview } from "./stream-preview"
+import type { Services, Streams } from "./services.gen"
 
 export type State = Services["app.state"]["output"]
 export type Account = NonNullable<State["accounts"]>[number]
@@ -16,6 +17,7 @@ export type Session = {
   refresh: () => Promise<void>
   settings: (tab: SettingsTab) => void
   select: (email: string) => void
+  openContacts: (sender?: { name: string; email: string }) => void
   calendar: {
     select: (date: string, id?: string) => void
     show: (event: Schedule) => void
@@ -60,6 +62,50 @@ export async function call<K extends keyof Services>(
   }
   return result
 }
+const streams = new OmniWebStreams<Streams>()
+// Keep each preview on its request's channel. Never repeat an interrupted chat
+// on the unary endpoint, since the server may already have saved its draft.
+export async function streamCall<K extends keyof Streams>(
+  method: K,
+  input: Streams[K]["input"],
+  onPreview: (text: string) => void,
+  signal?: AbortSignal,
+): Promise<Streams[K]["output"]> {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  const timeout = window.setTimeout(abort, 105000)
+  signal?.addEventListener("abort", abort)
+  if (signal?.aborted) abort()
+  let frame: number | undefined
+  let raw = ""
+  const mode = "mode" in input ? input.mode : "chat"
+  let result: Streams[K]["output"]
+  try {
+    const channel = streams.call(method, input, { signal: controller.signal })
+    for await (const delta of channel) {
+      raw += delta
+      if (frame === undefined) {
+        frame = requestAnimationFrame(() => {
+          frame = undefined
+          if (!controller.signal.aborted) onPreview(streamPreview(raw, mode))
+        })
+      }
+    }
+    result = await channel.result
+  } catch (error) {
+    if (error instanceof OmniWebError && error.code === "too_large")
+      throw new Error("邮件内容过长，请精简后再试。")
+    if (controller.signal.aborted) throw new Error("写作已取消或超时。")
+    throw new Error("与 OmniMail 的连接已中断，请检查服务后重试。若刚刚写信，请先查看草稿箱。")
+  } finally {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    window.clearTimeout(timeout)
+    signal?.removeEventListener("abort", abort)
+  }
+  if (result.error) throw new Error(result.error)
+  return result
+}
+
 export function getError(error: unknown) {
   const en = document.documentElement.lang === "en"
   const message = feedback(error instanceof Error ? error.message : "操作失败，请稍后重试", en)

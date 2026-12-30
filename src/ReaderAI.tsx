@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import {
   Button,
   Checkbox,
@@ -10,8 +10,9 @@ import {
   Textarea,
 } from "@openvibekit/ceraui"
 import { Check, ChevronDown, Copy, Mail, PenLine, RefreshCw, Settings2, Sparkles } from "lucide-react"
-import { call, getError, saveSummary, type Message } from "./api"
+import { call, getError, saveSummary, streamCall, type Message } from "./api"
 import { useLocale } from "./locale"
+import { StreamPreview, useStreamPreview } from "./StreamPreview"
 import { linkedSummary, SummaryText, type EarlierMail, type Summary, type ShowSource } from "./SummaryLinks"
 
 type Mode = "reply" | "summarize" | "actions"
@@ -23,6 +24,8 @@ export async function readerTask(
   mode: Mode | "translateText",
   instruction: string,
   english: boolean,
+  onPreview: (text: string) => void,
+  signal: AbortSignal,
   earlier?: string[],
 ) {
   const input = { body, mode, instruction: instruction.trim(), english, earlier }
@@ -53,7 +56,7 @@ export async function readerTask(
         ? "The text contains embedded data. Use AI writing on a passage without it."
         : "文本含有内嵌数据，请复制不含内嵌数据的段落使用 AI 写作。",
     )
-  const result = await call("mail.writing", input)
+  const result = await streamCall("mail.writing", input, onPreview, signal)
   if (!result.body.trim())
     throw new Error(english ? "The model returned no text. Try again." : "模型没有返回内容，请重试。")
   return { ...result, body: result.body.trim() }
@@ -184,20 +187,21 @@ export function ReaderAI({
   const [mode, setMode] = useState<Mode>(composeReply ? "reply" : "summarize")
   const [notes, setNotes] = useState("")
   const [results, setResults] = useState<{ reply?: string; actions?: string }>({})
-  const [pending, setPending] = useState<"generating" | "saving">()
-  const busy = !!pending
-  const saving = pending === "saving"
+  const [error, setError] = useState("")
+  const stream = useStreamPreview(setError)
+  const [savingSummary, setSavingSummary] = useState<Summary>()
+  const saving = !!savingSummary
+  const busy = stream.busy || saving
   const [unsaved, setUnsaved] = useState<Summary>()
   const retrySave = mode === "summarize" && !!unsaved
-  const summary = unsaved ?? message.aiSummary
+  const summary = savingSummary ?? unsaved ?? message.aiSummary
   const active = useRef(true)
-  useEffect(() => {
+  useLayoutEffect(() => {
     active.current = true
     return () => {
       active.current = false
     }
   }, [])
-  const [error, setError] = useState("")
   const modes: Mode[] = composeReply ? ["reply", "summarize", "actions"] : ["summarize", "actions"]
   const result = mode === "summarize" ? summary?.text : results[mode]
   const [earlier, setEarlier] = useState<EarlierMail[]>()
@@ -238,46 +242,44 @@ export function ReaderAI({
   }
 
   async function persist(next: Summary) {
-    setPending("saving")
+    setSavingSummary(next)
+    setError("")
     try {
       await saveSummary({ ...query, date }, next)
     } catch (e) {
       setUnsaved(next)
       setError(getError(e))
       return
+    } finally {
+      setSavingSummary(undefined)
     }
     if (active.current) onSummary(next)
   }
 
-  async function generate() {
+  function generate() {
     if (busy || !model) return
-    setError("")
-    try {
-      if (retrySave) {
-        await persist(unsaved)
-        return
-      }
-      setPending("generating")
-      const answer = await readerTask(
-        body,
-        mode,
-        replying ? notes : "",
-        en,
-        included.length ? included.map((m) => m.body) : undefined,
-      )
-      // A dismissed dialog must not close its replacement or scroll another email.
-      if (!active.current) return
-      if (mode === "summarize") {
-        await persist(linkedSummary(answer, body, included, earlier ?? []))
-        return
-      }
-      setResults((previous) => ({ ...previous, [mode]: answer.body }))
-    } catch (e) {
-      setError(getError(e))
-    } finally {
-      setPending(undefined)
-    }
+    if (retrySave) return persist(unsaved)
+    return stream.run(
+      (show, signal) =>
+        readerTask(
+          body,
+          mode,
+          replying ? notes : "",
+          en,
+          show,
+          signal,
+          included.length ? included.map((m) => m.body) : undefined,
+        ),
+      (answer) => {
+        if (mode === "summarize") {
+          void persist(linkedSummary(answer, body, included, earlier ?? []))
+          return
+        }
+        setResults((previous) => ({ ...previous, [mode]: answer.body }))
+      },
+    )
   }
+  const resultLabel = replying ? t("回复预览", "Reply preview") : labels[mode]
 
   return (
     <Dialog
@@ -388,25 +390,24 @@ export function ReaderAI({
               </div>
             </fieldset>
           )}
-          {result && (
-            <Surface
-              className="reader-ai-result"
-              finish="inset"
-              role="region"
-              aria-label={replying ? t("回复预览", "Reply preview") : labels[mode]}
-            >
-              <div className="reader-ai-result-top">
-                <strong>{replying ? t("回复预览", "Reply preview") : labels[mode]}</strong>
-                <CopyResult key={mode} text={result} disabled={busy} onError={setError} />
-              </div>
-              <div className="reader-ai-text" tabIndex={0}>
-                {mode === "summarize" && summary ? (
-                  <SummaryText summary={summary} onSource={onSource} disabled={busy || retrySave} />
-                ) : (
-                  result
-                )}
-              </div>
-            </Surface>
+          {stream.preview ? (
+            <StreamPreview text={stream.preview} label={resultLabel} />
+          ) : (
+            result && (
+              <Surface className="reader-ai-result" finish="inset" role="region" aria-label={resultLabel}>
+                <div className="reader-ai-result-top">
+                  <strong>{resultLabel}</strong>
+                  <CopyResult key={mode} text={result} disabled={busy} onError={setError} />
+                </div>
+                <div className="reader-ai-text" tabIndex={0}>
+                  {mode === "summarize" && summary ? (
+                    <SummaryText summary={summary} onSource={onSource} disabled={busy || retrySave} />
+                  ) : (
+                    result
+                  )}
+                </div>
+              </Surface>
+            )
           )}
           {retrySave ? (
             <p className="reader-ai-note">
@@ -419,8 +420,8 @@ export function ReaderAI({
             <p className="reader-ai-note">
               {replying
                 ? t(
-                    "生成时，仅将纯文本正文和回复要求提交给 ",
-                    "When you generate, only the plain-text body and your instructions go to ",
+                    "生成时，原信正文、回复要求和本机时间会提交给 ",
+                    "The original text, your instructions and local time go to ",
                   )
                 : included.length
                   ? t(
@@ -438,7 +439,7 @@ export function ReaderAI({
           {error && <p role="alert">{error}</p>}
           <div className="actions">
             <Button onClick={close} disabled={saving}>
-              {result && !retrySave ? t("完成", "Done") : t("取消", "Cancel")}
+              {result && !busy && !retrySave ? t("完成", "Done") : t("取消", "Cancel")}
             </Button>
             <Button
               variant={replying && result ? undefined : "primary"}

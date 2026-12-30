@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { Services } from "../src/services.gen"
+import { fulfillStream, pauseWriting, rpcPattern } from "./omni-stream"
 
 type Request = Services["mail.writing"]["input"]
 type Source = NonNullable<Services["mail.summarySources"]["output"]["messages"]>[number]
@@ -32,7 +33,7 @@ async function read(
       value: { writeText: async (text: string) => sessionStorage.setItem("readerCopy", text) },
     })
   })
-  await page.route("**/omniweb/v1/call", async (route) => {
+  await page.route(rpcPattern, async (route) => {
     const { method, id, params } = route.request().postDataJSON()
     // The demo inbox is shared by tests. Keep the simulated message and its
     // summary together so synthetic citations don't leak into other readers.
@@ -94,7 +95,7 @@ async function read(
       params.mode as string
     ]
     const result = options.respond ? await options.respond(params) : { body, error: "" }
-    return route.fulfill({ json: { v: 1, id, result } })
+    return fulfillStream(route, result)
   })
   await page.goto("/")
   await page
@@ -246,6 +247,34 @@ test("summarizing a scrolled message puts its summary after the headers and befo
   expect(writes).toEqual([])
 })
 
+test("streaming summaries stay unlinked and unsaved until the final response", async ({ page }, info) => {
+  const { open, dialog, saves, writes } = await read(page)
+  const release = await pauseWriting(
+    page,
+    "summarize",
+    ['{"summ', 'ary":"明天下午讨论首页。","citations":[{"quote":"private'],
+    {
+      body: "明天下午讨论新版首页。",
+      citations: [{ phrase: "明天下午", quote: "明天下午", source: 0 }],
+      error: "",
+    },
+  )
+  await open.click()
+  await dialog.getByRole("radio", { name: "摘要" }).click()
+  await dialog.getByRole("button", { name: "生成摘要" }).click()
+  const preview = dialog.getByRole("region", { name: "摘要" })
+  await expect(preview).toContainText("明天下午讨论首页。")
+  await expect(preview).not.toContainText(/summary|citations|private/)
+  await expect(preview.getByRole("button")).toHaveCount(0)
+  expect(saves).toHaveLength(0)
+  await page.screenshot({ path: info.outputPath("stream-summary.png"), animations: "disabled" })
+  await release()
+  const card = page.getByRole("region", { name: "AI 摘要" })
+  await expect(card.getByRole("button", { name: "明天下午" })).toBeVisible()
+  expect(saves.map((s) => s.summary?.text)).toEqual(["明天下午讨论新版首页。"])
+  expect(writes).toEqual([])
+})
+
 test("cancelled summaries cannot replace a newer result or dismiss a reopened assistant", async ({
   page,
 }) => {
@@ -263,6 +292,11 @@ test("cancelled summaries cannot replace a newer result or dismiss a reopened as
       return { body: "最新摘要", error: "" }
     },
   })
+  const canceled = page.waitForEvent(
+    "requestfailed",
+    (request) =>
+      request.url().endsWith("/omniweb/v1/stream") && request.postDataJSON()?.method === "mail.writing",
+  )
   for (let i = 0; i < 2; i++) {
     await open.click()
     await dialog.getByRole("radio", { name: "摘要" }).click()
@@ -274,13 +308,8 @@ test("cancelled summaries cannot replace a newer result or dismiss a reopened as
   const card = page.getByRole("region", { name: "AI 摘要" })
   await expect(card).toContainText("最新摘要")
   await open.click()
-  const completed = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/omniweb/v1/call") &&
-      response.request().postDataJSON()?.method === "mail.writing",
-  )
   release()
-  await (await completed).finished()
+  await canceled
   await dialog.getByRole("radio", { name: "摘要" }).click()
   await expect(dialog.getByRole("region", { name: "摘要" })).toContainText("最新摘要")
   await dialog.getByRole("button", { name: "关闭" }).click()
@@ -422,6 +451,29 @@ test("polishing an AI reply leaves the original and address line on device", asy
   await page.getByRole("button", { name: "撤销", exact: true }).click()
   await expect(editor.locator("p").first()).toHaveText(reply)
   expect(await quote.innerHTML()).toEqual(before)
+})
+
+test("canceling a translation discards the streamed text and leaves the next message alone", async ({
+  page,
+}) => {
+  const { tools } = await read(page)
+  const release = await pauseWriting(page, "translateText", ["Let's ", "review"], {
+    body: "Translation of the previous message",
+    error: "",
+  })
+  await tools.getByRole("button", { name: "翻译邮件" }).click()
+  const dialog = page.getByRole("dialog", { name: "翻译邮件" })
+  await dialog.getByRole("button", { name: "翻译", exact: true }).click()
+  await expect(dialog.getByRole("region", { name: "译文预览" })).toContainText("Let's review")
+  await expect(page.locator(".translated")).toHaveCount(0)
+  await dialog.getByRole("button", { name: "取消" }).click()
+  await page.getByRole("button", { name: "下一封" }).click()
+  await expect(page.getByRole("heading", { name: "周五的产品评审会" })).toBeVisible()
+  await release()
+  await tools.getByRole("button", { name: "翻译邮件" }).click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole("region", { name: "译文预览" })).toHaveCount(0)
+  await expect(page.locator(".translated")).toHaveCount(0)
 })
 
 test("configured translation takes priority over a built-in example", async ({ page }) => {

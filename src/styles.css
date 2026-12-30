@@ -695,6 +695,11 @@ button.submit svg.lucide {
 .thinking {
   color: var(--ce-muted);
 }
+.chat-preview {
+  white-space: pre-wrap;
+  color: var(--ce-ink);
+  user-select: text;
+}
 .thinking svg {
   animation: breath 1.4s ease infinite;
 }
@@ -1566,6 +1571,16 @@ main:has(.mail-pane) > .notice button {
   width: min(314px, 94vw);
   max-height: min(422px, 82dvh);
 }
+.recipient-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+.recipient-title button.ce-button {
+  font-size: 12px;
+  padding-inline: 10px;
+}
 .recipient-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1718,20 +1733,69 @@ main:has(.mail-pane) > .notice button {
   font-size: 13px;
 }
 
-/* Keep the open reader, its scroll position and list selection while browsing dates. */
-main[data-calendar="true"] > :is(.mail-pane, .chat) {
+/* Keep the open reader, its scroll position and list selection while using the calendar or contacts. */
+main[data-page] > :is(.mail-pane, .chat) {
   position: absolute;
   inset: var(--bar) 0 0;
   visibility: hidden;
   pointer-events: none;
 }
-.topbar .calendar-toggle[aria-pressed="true"] {
+.topbar .page-toggle[aria-pressed="true"] {
   background: var(--ce-socket);
   box-shadow: var(--ce-tiny-inset);
   color: var(--ce-ink);
 }
-@media (max-width: 345px) {
-  .topbar .mode-switch.ce-selector {
-    width: 138px;
+@media (max-width: 395px) {
+  .topbar .page-back.ce-button {
+    padding-inline: 4px;
+    gap: 4px;
+    font-size: 12px;
   }
+  .topbar {
+    gap: 2px;
+    padding-inline: 7px;
+  }
+  .topbar .bar-line {
+    display: none;
+  }
+  .topbar .ce-icon.ce-sm {
+    --ce-height: 32px;
+  }
+  .topbar .mode-switch.ce-selector {
+    width: min(152px, 100vw - 192px);
+  }
+  .topbar .mode-switch.ce-selector > button {
+    padding-inline: 2px;
+  }
+}
+
+.contact-initial {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-weight: 600;
+  background: linear-gradient(145deg, #fff3, transparent 85%), var(--tone);
+  color: color-mix(in srgb, var(--ce-ink) 84%, var(--tone));
+  box-shadow:
+    inset 1px 1px 1px #ffffff66,
+    inset -1px -1px 2px #33251416,
+    0 1px 2px #33251420;
+}
+.contact-initial[data-tone="0"] {
+  --tone: light-dark(#d7e4d9, #30594d);
+}
+.contact-initial[data-tone="1"] {
+  --tone: light-dark(#d1dfef, #344c69);
+}
+.contact-initial[data-tone="2"] {
+  --tone: light-dark(#efdbcc, #70493a);
+}
+.contact-initial[data-tone="3"] {
+  --tone: light-dark(#e2daef, #504264);
+}
+.contact-initial[data-tone="4"] {
+  --tone: light-dark(#e9dfbd, #65502d);
 }

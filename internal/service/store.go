@@ -76,9 +76,13 @@ type Chat struct {
 }
 
 type Contact struct {
-	Name    string `json:"name"`
-	Email   string `json:"email"`
-	Example bool   `json:"example"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Example  bool   `json:"example"`
+	Group    string `json:"group,omitempty"`
+	Company  string `json:"company,omitempty"`
+	Phone    string `json:"phone,omitempty"`
+	Favorite bool   `json:"favorite,omitempty"`
 }
 
 type Snapshot struct {
@@ -92,7 +96,7 @@ type Snapshot struct {
 
 type store struct {
 	Secrets     map[string]string
-	Contacts    map[string][]compose.Address
+	Contacts    map[string][]Contact
 	Accounts    []Account
 	Servers     map[string]mailbox.Account
 	CacheIDs    map[string]string
@@ -294,9 +298,7 @@ func (s *Service) State(_ context.Context, _ struct{}) Snapshot {
 		d.countMessages(&out.Accounts[i])
 	}
 	selected, _ := d.account(out.Prefs.Email)
-	for i, p := range d.contacts(selected) {
-		out.Contacts = append(out.Contacts, Contact{Name: p.Name, Email: p.Email, Example: i >= len(d.Contacts[selected.Email])})
-	}
+	out.Contacts = d.contactBook(selected)
 	// Keep the boot payload independent of the size of old messages.
 	for _, chat := range d.Chats {
 		// Don't mix demonstration history into a connected mailbox.

@@ -113,19 +113,39 @@ func TestEdits(t *testing.T) {
 	}
 }
 
+func TestExplicitRecipientBeforeContactName(t *testing.T) {
+	const email = "alexander@example.org"
+	for _, name := range []string{"alex", "alexander"} {
+		for _, text := range []string{
+			"写个邮件给 " + email + "，讨论项目进度",
+			"给" + email + "写封邮件，讨论项目进度",
+			"Write an email to " + email + " about project progress",
+		} {
+			req := request(text)
+			req.Contacts = []Address{{name, "someone@example.org"}, {"Alexander Smith", email}}
+			d := local(t, req, true)
+			if d.To != email || strings.Contains(d.Subject+d.Body, "@") || !strings.Contains(d.Body, "Alexander Smith") {
+				t.Errorf("%q, contact %q: %+v", text, name, d)
+			}
+		}
+	}
+}
+
 func TestAmbiguousAddresses(t *testing.T) {
 	for _, text := range []string{
 		"用公司邮箱给林夏写邮件，主题是方案",
 		"给陈思远写邮件，主题是方案",
 		"给 bob@example.org 和 tom@example.org 写邮件，主题是方案",
 		"给 bob@ 写邮件，主题是方案",
+		"给 alex@ 写邮件，主题是方案",
+		"给 alexander@example.org 和 bob@example.org 写邮件，主题是方案",
 		"给 设计+稿件@example.com 写邮件，主题是方案",
 		"给林夏写邮件，主题是方案，用 bad@example.net",
 		"用 lin@example.com 给林夏写邮件，主题是方案，用 studio@example.com",
 		"给林夏和陈思远写邮件，主题是方案",
 	} {
 		req := request(text)
-		req.Contacts = append(req.Contacts, Address{"陈思远", "other@example.org"})
+		req.Contacts = append(req.Contacts, Address{"陈思远", "other@example.org"}, Address{"alex", "alex@example.org"})
 		local(t, req, false)
 	}
 }

@@ -30,6 +30,14 @@ Ask for a revision such as “Make it more formal” or “Make it shorter.” S
 
 ![A draft revised in chat and saved to the selected mailbox](docs/en/draft.png)
 
+## Contacts
+
+Select **Contacts** next to the calendar in the top bar. Search the list on the left by name, email, company, phone or group. On the right, view and edit a contact, mark a favorite or start a new message. Select **+** beside search to open the new contact dialog. Choose or type a group when creating or editing a contact. Deleting a contact keeps existing messages and drafts.
+
+In chat, type `@` or `＠` to search the current sender’s contacts. Click a result or use ↑ ↓ and Enter or Tab to insert its email address at the cursor. Esc dismisses suggestions.
+
+Each mailbox has its own local address book. **Add to contacts** beside a sender opens a form for review. Only **Save** adds the sender. In the editor, **Choose recipients from contacts** uses the current sender’s address book. Select multiple people for **To**, **Cc** or **Bcc**. Addresses already in any of those fields are skipped. Demo contacts are read-only.
+
 ## Compose and send
 
 Open **New mail** or press **⌘ Shift N** to write directly in the Tiptap editor. You can add multiple recipients, Cc, and Bcc.
@@ -173,7 +181,11 @@ Automatic POP3 checks and manual Inbox refreshes each download up to 50 new mess
 
 ## Writing models and data
 
-[OmniX](https://github.com/herlanai/omnix) runs model tasks inside OmniMail. Each request gets a separate in-memory agent session. The model can return text only. A separate OmniX tool handles delivery after you confirm in the editor or pass `--confirm` to the CLI. It does not send the message to the model again.
+[OmniX](https://github.com/herlanai/omnix) runs model tasks inside OmniMail. Each request gets a separate in-memory agent session. Chat, editing, replies, summaries, action items and translations stream as plain-text previews. Only completed, validated results can be applied or saved. Models that respond with ordinary JSON show the complete result at once.
+
+Chat drafts, custom writing and replies include the local date, time, weekday and time zone. OmniX v0.1.10 provides the read-only `get_current_time` tool. The model can call it once per request to check the current time in Go, using the system time zone by default or an explicitly requested IANA time zone. A calendar date alone does not confirm company holidays or leave arrangements.
+
+A separate OmniX tool handles delivery after you confirm in the editor or pass `--confirm` to the CLI. It does not send the message to the model again.
 
 Chat uses local English and Chinese rules and templates by default, with no API key required. For AI writing, replies, summaries and translation, open **Settings → Writing model**. The form defaults to DeepSeek (`https://api.deepseek.com`, `deepseek-flash`). Enter your DeepSeek API key and save, or enter the URL, model ID and credentials for another OpenAI Chat Completions-compatible service. Local services can use `http://127.0.0.1:<port>/v1`. Remote services require HTTPS.
 
@@ -198,7 +210,7 @@ The browser preview uses a separate `Preview` directory and keychain service. It
 
 The interface uses OpenVibeKit CeraUI components including CeraProvider, Surface, Button, Dialog, Popover, ScrollArea, and form controls. The repository includes the [MIT-licensed CeraUI 0.1.0 package](packages/openvibekit-ceraui-0.1.0.tgz). Feo inspired the account, message list, reading, and draft workflows. OmniMail keeps its configuration separate from Feo.
 
-Use a Mac with Go 1.26.6 or later, Node.js 24, and pnpm 10.33. The desktop host and the OmniWeb TypeScript client both use OmniGo v0.2.0 from `go.mod`. The install, dev, build and check scripts copy the client from that module to `build/omniweb-client.ts`.
+Use a Mac with Go 1.26.6 or later, Node.js 24, and pnpm 10.33. The desktop host and the OmniWeb TypeScript client both use OmniGo v0.2.2 from `go.mod`. The install, dev, build and check scripts copy the client from that module to `build/omniweb-client.ts`.
 
 Install the dependencies, build the frontend, and start the desktop app.
 

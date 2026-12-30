@@ -1,0 +1,75 @@
+.ce-popup.ce-panel.mentions {
+  width: min(344px, 100vw - 16px);
+  padding: 7px;
+  border-radius: 17px;
+  background: var(--ce-face);
+  animation: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mentions-head,
+.mentions [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+}
+.mentions-head {
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--dim);
+}
+.mentions-head span,
+.mentions-head svg:last-child {
+  margin-left: 6px;
+}
+.mentions [role="listbox"] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.mentions [role="option"] {
+  border-radius: 11px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.mentions [aria-selected="true"] {
+  background: var(--ce-socket);
+  box-shadow: var(--ce-tiny-inset);
+}
+.mentions .contact-initial {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+}
+.mention-name {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.mention-name strong {
+  font-size: 14px;
+  font-weight: 580;
+}
+.mentions :is(strong, bdi, small) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mentions [role="option"] svg {
+  color: light-dark(#b77e2d, #ebbb67);
+}
+.mentions :is(bdi, small, p) {
+  color: var(--ce-muted);
+  font-size: 12px;
+}
+.mentions small {
+  max-width: 28%;
+}
+.mentions p {
+  padding: 8px 10px 13px;
+}

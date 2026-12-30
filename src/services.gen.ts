@@ -86,6 +86,10 @@ type Wire12 = {
   "name": string;
   "email": string;
   "example": boolean;
+  "group"?: string;
+  "company"?: string;
+  "phone"?: string;
+  "favorite"?: boolean;
 };
 
 type Wire14 = {
@@ -182,30 +186,44 @@ type Wire24 = {
 
 type Wire25 = {
   "owner": string;
-  "name": string;
-  "email": string;
-  "remove": boolean;
 };
 
 type Wire26 = {
+  "contacts": (Array<Wire12> | null);
+  "error": string;
+};
+
+type Wire27 = {
+  "owner": string;
+  "name": string;
+  "email": string;
+  "remove": boolean;
+  "group"?: string;
+  "company"?: string;
+  "phone"?: string;
+  "favorite"?: boolean;
+  "original"?: (Wire12 | null);
+};
+
+type Wire28 = {
   "email": string;
   "folder": string;
   "id": string;
   "action": string;
 };
 
-type Wire27 = {
+type Wire29 = {
   "email": string;
   "text": string;
   "id"?: string;
 };
 
-type Wire30 = {
+type Wire32 = {
   "name": string;
   "data": string;
 };
 
-type Wire29 = {
+type Wire31 = {
   "id"?: string;
   "from": string;
   "to": string;
@@ -215,22 +233,22 @@ type Wire29 = {
   "body": string;
   "markdown"?: string;
   "html"?: string;
-  "attachments"?: (Array<Wire30> | null);
+  "attachments"?: (Array<Wire32> | null);
 };
 
-type Wire28 = {
-  "letter"?: (Wire29 | null);
+type Wire30 = {
+  "letter"?: (Wire31 | null);
   "upload"?: string;
   "confirm"?: boolean;
 };
 
-type Wire31 = {
+type Wire33 = {
   "id": string;
   "warning": string;
   "error": string;
 };
 
-type Wire32 = {
+type Wire34 = {
   "email": string;
   "folder": string;
   "scope": string;
@@ -239,27 +257,27 @@ type Wire32 = {
   "permanent"?: boolean;
 };
 
-type Wire33 = {
+type Wire35 = {
   "count": number;
   "token"?: string;
   "examples"?: (Array<string> | null);
   "error": string;
 };
 
-type Wire34 = {
+type Wire36 = {
   "key": string;
   "data"?: string;
   "offset": number;
 };
 
-type Wire35 = {
+type Wire37 = {
   "key": string;
   "data"?: string;
   "done": boolean;
   "error": string;
 };
 
-type Wire36 = {
+type Wire38 = {
   "email": string;
   "folder": string;
   "id"?: string;
@@ -270,7 +288,7 @@ type Wire36 = {
   "reload"?: boolean;
 };
 
-type Wire37 = {
+type Wire39 = {
   "email": string;
   "action": string;
   "folder"?: string;
@@ -281,12 +299,12 @@ type Wire37 = {
   "value"?: string;
 };
 
-type Wire38 = {
+type Wire40 = {
   "id"?: string;
   "error": string;
 };
 
-type Wire43 = {
+type Wire45 = {
   "id": string;
   "folder": string;
   "headerId": string;
@@ -294,19 +312,19 @@ type Wire43 = {
   "from": string;
 };
 
-type Wire42 = {
+type Wire44 = {
   "phrase": string;
   "quote": string;
-  "source"?: (Wire43 | null);
+  "source"?: (Wire45 | null);
 };
 
-type Wire41 = {
+type Wire43 = {
   "text": string;
   "count": number;
-  "links": (Array<Wire42> | null);
+  "links": (Array<Wire44> | null);
 };
 
-type Wire40 = {
+type Wire42 = {
   "id": string;
   "headerId"?: string;
   "parentIds"?: (Array<string> | null);
@@ -321,11 +339,11 @@ type Wire40 = {
   "bcc"?: string;
   "subject": string;
   "body": string;
-  "aiSummary"?: (Wire41 | null);
+  "aiSummary"?: (Wire43 | null);
   "richBody"?: string;
   "html"?: string;
   "markdown"?: string;
-  "attachments"?: (Array<Wire30> | null);
+  "attachments"?: (Array<Wire32> | null);
   "attachmentsDeferred"?: boolean;
   "preview": string;
   "date": string;
@@ -335,15 +353,15 @@ type Wire40 = {
   "warning"?: string;
 };
 
-type Wire39 = {
+type Wire41 = {
   "download"?: string;
-  "messages": (Array<Wire40> | null);
+  "messages": (Array<Wire42> | null);
   "warning"?: string;
   "more"?: boolean;
   "error": string;
 };
 
-type Wire44 = {
+type Wire46 = {
   "email": string;
   "folder": string;
   "id": string;
@@ -355,7 +373,7 @@ type Wire44 = {
   "token"?: string;
 };
 
-type Wire45 = {
+type Wire47 = {
   "count": number;
   "examples"?: (Array<string> | null);
   "value"?: string;
@@ -364,55 +382,55 @@ type Wire45 = {
   "error": string;
 };
 
-type Wire46 = {
+type Wire48 = {
   "url": string;
 };
 
-type Wire47 = {
+type Wire49 = {
   "email": string;
   "folder": string;
 };
 
-type Wire48 = {
+type Wire50 = {
   "count": number;
   "error": string;
 };
 
-type Wire49 = {
-  "query": Wire36;
+type Wire51 = {
+  "query": Wire38;
   "english": boolean;
   "plain"?: boolean;
   "reflow"?: boolean;
   "summary"?: string;
 };
 
-type Wire50 = {
+type Wire52 = {
   "job": string;
 };
 
-type Wire51 = {
+type Wire53 = {
   "job"?: string;
   "id": string;
   "warning": string;
   "error": string;
 };
 
-type Wire52 = {
+type Wire54 = {
   "draft": Wire15;
   "id"?: string;
   "messageId"?: string;
 };
 
-type Wire53 = {
+type Wire55 = {
   "email": string;
   "folder": string;
   "id": string;
   "date": string;
-  "summary"?: (Wire41 | null);
+  "summary"?: (Wire43 | null);
   "upload"?: string;
 };
 
-type Wire55 = {
+type Wire57 = {
   "id": string;
   "folder": string;
   "headerId": string;
@@ -422,12 +440,12 @@ type Wire55 = {
   "body": string;
 };
 
-type Wire54 = {
-  "messages": (Array<Wire55> | null);
+type Wire56 = {
+  "messages": (Array<Wire57> | null);
   "error": string;
 };
 
-type Wire56 = {
+type Wire58 = {
   "body": string;
   "earlier"?: (Array<string> | null);
   "instruction": string;
@@ -435,30 +453,30 @@ type Wire56 = {
   "english": boolean;
 };
 
-type Wire58 = {
+type Wire60 = {
   "phrase": string;
   "quote": string;
   "source": number;
 };
 
-type Wire57 = {
+type Wire59 = {
   "body": string;
-  "citations"?: (Array<Wire58> | null);
+  "citations"?: (Array<Wire60> | null);
   "error": string;
 };
 
-type Wire59 = {
+type Wire61 = {
   "url": string;
   "name": string;
   "secret": string;
 };
 
-type Wire60 = {
+type Wire62 = {
   "email": string;
   "folder": string;
 };
 
-type Wire61 = {
+type Wire63 = {
   "email": string;
   "newCount": number;
   "latestId"?: string;
@@ -475,31 +493,37 @@ export type Services = {
   "calendar.save": { input: Wire21; output: Wire22 };
   "chat.delete": { input: Wire23; output: Wire3 };
   "chat.open": { input: Wire23; output: Wire24 };
-  "contact.update": { input: Wire25; output: Wire3 };
-  "mail.action": { input: Wire26; output: Wire3 };
-  "mail.chat": { input: Wire27; output: Wire24 };
-  "mail.compose": { input: Wire28; output: Wire31 };
-  "mail.deleteBatch": { input: Wire32; output: Wire33 };
-  "mail.download": { input: Wire34; output: Wire35 };
-  "mail.export": { input: Wire36; output: Wire35 };
-  "mail.folder": { input: Wire37; output: Wire38 };
-  "mail.list": { input: Wire36; output: Wire39 };
-  "mail.move": { input: Wire44; output: Wire45 };
-  "mail.openLink": { input: Wire46; output: Wire3 };
-  "mail.read": { input: Wire36; output: Wire39 };
-  "mail.readFolder": { input: Wire47; output: Wire48 };
-  "mail.reader": { input: Wire49; output: Wire3 };
-  "mail.receipt": { input: Wire50; output: Wire51 };
-  "mail.save": { input: Wire52; output: Wire24 };
-  "mail.saveSummary": { input: Wire53; output: Wire3 };
-  "mail.send": { input: Wire28; output: Wire51 };
-  "mail.summarySources": { input: Wire36; output: Wire54 };
-  "mail.upload": { input: Wire34; output: Wire35 };
-  "mail.writing": { input: Wire56; output: Wire57 };
-  "model.configure": { input: Wire59; output: Wire3 };
+  "contact.list": { input: Wire25; output: Wire26 };
+  "contact.update": { input: Wire27; output: Wire3 };
+  "mail.action": { input: Wire28; output: Wire3 };
+  "mail.chat": { input: Wire29; output: Wire24 };
+  "mail.compose": { input: Wire30; output: Wire33 };
+  "mail.deleteBatch": { input: Wire34; output: Wire35 };
+  "mail.download": { input: Wire36; output: Wire37 };
+  "mail.export": { input: Wire38; output: Wire37 };
+  "mail.folder": { input: Wire39; output: Wire40 };
+  "mail.list": { input: Wire38; output: Wire41 };
+  "mail.move": { input: Wire46; output: Wire47 };
+  "mail.openLink": { input: Wire48; output: Wire3 };
+  "mail.read": { input: Wire38; output: Wire41 };
+  "mail.readFolder": { input: Wire49; output: Wire50 };
+  "mail.reader": { input: Wire51; output: Wire3 };
+  "mail.receipt": { input: Wire52; output: Wire53 };
+  "mail.save": { input: Wire54; output: Wire24 };
+  "mail.saveSummary": { input: Wire55; output: Wire3 };
+  "mail.send": { input: Wire30; output: Wire53 };
+  "mail.summarySources": { input: Wire38; output: Wire56 };
+  "mail.upload": { input: Wire36; output: Wire37 };
+  "mail.writing": { input: Wire58; output: Wire59 };
+  "model.configure": { input: Wire61; output: Wire3 };
 };
 
 export type Events = {
-  "mail.outgoing": Wire60;
-  "mail.updated": Wire61;
+  "mail.outgoing": Wire62;
+  "mail.updated": Wire63;
+};
+
+export type Streams = {
+  "mail.chat": { input: Wire29; value: string; output: Wire24 };
+  "mail.writing": { input: Wire58; value: string; output: Wire59 };
 };

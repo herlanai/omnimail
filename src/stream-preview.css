@@ -1,0 +1,33 @@
+.stream-preview.ce-panel {
+  min-width: 0;
+  padding: 13px 16px;
+  border-radius: 16px;
+  background: var(--ce-well);
+  box-shadow: var(--ce-tiny-inset);
+}
+.stream-preview > strong {
+  font-size: 13px;
+  color: var(--ce-muted);
+}
+.stream-preview > div {
+  margin-top: 7px;
+  max-height: clamp(110px, 26dvh, 260px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.stream-preview > div::after {
+  content: "";
+  display: inline-block;
+  margin-inline-start: 3px;
+  width: 2px;
+  height: 1em;
+  vertical-align: -0.15em;
+  background: var(--ce-accent);
+}

@@ -26,6 +26,14 @@ OmniMail 是一个从对话开始的 macOS 邮件客户端。用中文或英文�
 
 ![对话修改草稿](docs/draft.png)
 
+## 通讯录
+
+点击顶栏日历旁的「通讯录」进入独立页面。左侧可按姓名、邮箱、公司、电话或分组搜索，选中联系人后在右侧查看和编辑资料、收藏或写信。点搜索框旁的加号，在弹窗中新建联系人。新建或编辑时可选择已有分组或输入新分组。删除联系人会保留已有邮件和草稿。
+
+在对话框输入 `@` 或 `＠` 可检索当前发件邮箱的联系人。点击候选项，或用 ↑ ↓ 选人、回车或 Tab 确认。选中后只在光标处填入邮箱地址。按 Esc 关闭候选菜单。
+
+每个邮箱都有独立的本机通讯录。点击来信发件人旁的「添加到通讯录」，核对内容并保存后才会加入。写信时点击「从通讯录选择收件人」，可从当前发件账号的通讯录中多选联系人，加入收件人、抄送或密送。已在这三栏中填写的地址会自动跳过。示例联系人仅供查看和写信。
+
 ## 新邮件与发送
 
 点击顶栏「新邮件」或按 ⌘ Shift N 打开 Tiptap 编辑器。可填写多个收件人、抄送和密送。正文支持直接输入或粘贴 Markdown。在行首输入 `#` 或 `##` 后按空格即可设置标题，也可以输入 `/` 插入列表、引用或表格。正文图片合计最多 1 MiB，附件最多 20 个、合计 5 MiB。
@@ -162,7 +170,11 @@ POP3 自动收信、打开或手动刷新收件箱时，每批最多收取 50 �
 
 ## 写作模型与数据
 
-OmniMail 使用 [OmniX](https://github.com/herlanai/omnix) 运行 AI 任务。每次请求使用独立的内存会话，模型只能返回文字。发送由独立的 OmniX 工具执行。你可以在编辑器中确认，也可以在 CLI 中显式传入 `--confirm`。发送时不会再把邮件提交给模型。
+OmniMail 使用 [OmniX](https://github.com/herlanai/omnix) 运行 AI 任务。每次请求使用独立的内存会话。对话、写作、回复、摘要、待办提取和翻译会流式显示预览，只有完整且通过校验的结果才可保存或应用。仅返回普通 JSON 的模型会一次显示完整结果。
+
+对话写信、自定义写作和回复会附上本机日期、时间、星期和时区。每次请求中，模型最多可调用一次 OmniX v0.1.10 内置的只读工具 `get_current_time`，由 Go 获取当前时间。默认使用本机时区，也支持用户明确指定的 IANA 时区。节日日期可以根据日历推算，具体放假和调休安排仍需以通知为准。
+
+发送由独立的 OmniX 工具执行。你可以在编辑器中确认，也可以在 CLI 中显式传入 `--confirm`。发送时不会再把邮件提交给模型。
 
 对话默认使用本机中英文规则和模板，无需密钥。打开「设置 → 写作模型」，表单默认填入 DeepSeek 服务地址 `https://api.deepseek.com` 和模型名称 `deepseek-flash`。输入 DeepSeek API 密钥并保存即可启用，也可改用其他兼容 OpenAI Chat Completions 的服务。本机可用 `http://127.0.0.1:端口/v1`，远程服务需 HTTPS。
 
@@ -175,7 +187,7 @@ OmniMail 使用 [OmniX](https://github.com/herlanai/omnix) 运行 AI 任务。�
 | 提取行动项 | 当前邮件的纯文本正文 |
 | 阅读时主动翻译 | 纯文本正文和目标语言。未配置模型时，部分示例邮件可用自带的离线译文 |
 
-文字本身可能含邮箱地址、引用和链接。模型只能返回文本，无法操作邮箱。
+文字本身可能含邮箱地址、引用和链接。模型无法操作邮箱。
 
 桌面版将所有邮箱配置统一保存在 `~/Library/Application Support/OmniMail/system.sqlite`。邮件、附件、日程和收信记录由 GORM 存入同级 `mail/` 目录，每个邮箱一个 SQLite 文件。切换 IMAP 和 POP3 时沿用同一个文件，并单独保留 POP3 的本机草稿。偏好、联系人、分类、自建文件夹、自动移动规则和对话记录（含对话草稿文本）保存在 `workspace.json`。列表仅读取摘要，正文和附件按需加载，附件单独以 BLOB 存储。工作区与数据库文件权限为 `0600`，应用未另行加密。旧版本地邮件、草稿及 POP3 文件会自动迁移，移除邮箱时会清除对应的本机数据库。邮箱密码、授权码和模型密钥由系统钥匙串保管。浏览器预览使用独立的 `Preview` 目录和钥匙串服务名，仅供本机开发，未提供多用户身份认证。可用 `OMNIMAIL_DATA_DIR` 指定数据目录。
 
@@ -183,7 +195,7 @@ OmniMail 使用 [OmniX](https://github.com/herlanai/omnix) 运行 AI 任务。�
 
 项目使用 [OmniGo](https://github.com/herlanai/omnigo) 原生窗口和 OmniWeb 类型化 RPC。TanStack Start 预渲染首页，Go 嵌入 `dist/client`，安装后不需要 Node 服务。前端使用 OpenVibeKit CeraUI 的 CeraProvider、Surface、Button、Dialog、Popover 和表单组件等。仓库附带其 MIT 授权的 0.1.0 安装包。账号、邮件列表、详情和草稿工作流参考 Feo，不会导入 Feo 的私有配置。
 
-使用 Mac、Go 1.26.6 或更高版本、Node.js 24 和 pnpm 10.33。桌面端和 OmniWeb TypeScript 客户端共用 `go.mod` 锁定的 OmniGo v0.2.0。安装依赖、开发、构建和检查时，脚本会自动从该模块复制客户端到 `build/omniweb-client.ts`，无需另行克隆 OmniGo。
+使用 Mac、Go 1.26.6 或更高版本、Node.js 24 和 pnpm 10.33。桌面端和 OmniWeb TypeScript 客户端共用 `go.mod` 锁定的 OmniGo v0.2.2。安装依赖、开发、构建和检查时，脚本会自动从该模块复制客户端到 `build/omniweb-client.ts`，无需另行克隆 OmniGo。
 
 ```sh
 pnpm install --frozen-lockfile

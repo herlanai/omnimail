@@ -3,9 +3,10 @@ import { Button, Dialog, Field, SegmentedControl, Textarea } from "@openvibekit/
 import type { Editor, JSONContent } from "@tiptap/core"
 import { closeHistory } from "@tiptap/pm/history"
 import { Check, ChevronRight, Settings2, Sparkles } from "lucide-react"
-import { call, getError, type Session } from "./api"
+import { streamCall, type Session } from "./api"
 import { useLocale } from "./locale"
 import { paragraphs, type MailQuote } from "./mail-format"
+import { StreamPreview, useStreamPreview } from "./StreamPreview"
 import "./writing-assist.css"
 
 type Mode = "reply" | "polish" | "shorten" | "translate" | "custom"
@@ -75,8 +76,8 @@ export function WritingAssist({
   const [instruction, setInstruction] = useState("")
   const [result, setResult] = useState<string | null>(null)
   const [plainReply, setPlainReply] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const { busy, preview, run } = useStreamPreview(setError)
   const empty = !source.body.trim()
   const replying = mode === "reply"
   const scope = replying
@@ -115,22 +116,18 @@ export function WritingAssist({
       )
       return
     }
-    setBusy(true)
-    setError("")
-    try {
-      const reply = await call("mail.writing", input)
-      if (!reply.body.trim()) {
-        setError(t("模型没有返回正文，请重试。", "The model returned an empty message. Try again."))
-        return
-      }
-      setResult(reply.body)
-      setPlainReply(replying)
-      if (!replying) setInstruction("")
-    } catch (e) {
-      setError(getError(e))
-    } finally {
-      setBusy(false)
-    }
+    await run(
+      (show, signal) => streamCall("mail.writing", input, show, signal),
+      (reply) => {
+        if (!reply.body.trim()) {
+          setError(t("模型没有返回正文，请重试。", "The model returned an empty message. Try again."))
+          return
+        }
+        setResult(reply.body)
+        setPlainReply(replying)
+        if (!replying) setInstruction("")
+      },
+    )
   }
 
   function apply() {
@@ -257,20 +254,24 @@ export function WritingAssist({
               <pre>{context}</pre>
             </details>
           )}
-          {result !== null && (
-            <Field label={t("生成结果 · 可编辑", "Suggested text · Editable")}>
-              <Textarea
-                className="writing-result"
-                aria-label={t("生成结果", "Suggested text")}
-                value={result}
-                disabled={busy}
-                rows={6}
-                onChange={(event) => {
-                  setResult(event.target.value)
-                  setError("")
-                }}
-              />
-            </Field>
+          {preview ? (
+            <StreamPreview text={preview} label={t("生成预览", "Writing preview")} />
+          ) : (
+            result !== null && (
+              <Field label={t("生成结果 · 可编辑", "Suggested text · Editable")}>
+                <Textarea
+                  className="writing-result"
+                  aria-label={t("生成结果", "Suggested text")}
+                  value={result}
+                  disabled={busy}
+                  rows={6}
+                  onChange={(event) => {
+                    setResult(event.target.value)
+                    setError("")
+                  }}
+                />
+              </Field>
+            )
           )}
           <Field label={instructions}>
             <Textarea
@@ -307,8 +308,9 @@ export function WritingAssist({
                   : source.range
                     ? t("选中文字和要求", "the selected text and instructions")
                     : source.original
-                      ? t("新写内容和要求（不含原信）", "only the new text and instructions")
+                      ? t("新写内容和要求（不含原信）", "the new text and instructions")
                       : t("正文和要求", "the body and instructions")}
+            {(replying || mode === "custom") && t("和本机时间", " and local time")}
             {t("会提交给 ", " go to ")}
             <strong>{model.name}</strong>
             {t("。图片和附件不会提交。", ". Images and attachments stay local.")}

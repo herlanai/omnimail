@@ -94,9 +94,105 @@
   color: var(--ce-muted);
   font-size: 13px;
   padding: 5px 2px;
+  white-space: nowrap;
 }
 .copy-toggle:hover {
   color: var(--ce-ink);
+}
+.address-row .ce-icon {
+  --ce-height: 30px;
+  flex: none;
+}
+.address-row input:not(:focus) {
+  text-overflow: ellipsis;
+}
+.recipient-picker.ce-modal {
+  width: min(482px, 94vw);
+}
+.recipient-picker.ce-modal .ce-modal-body {
+  padding: clamp(16px, 4vw, 24px);
+  gap: 14px;
+  overscroll-behavior: contain;
+}
+.recipient-picker .ce-selector button {
+  height: 31px;
+  font-size: 13px;
+  padding: 0 4px;
+}
+.picker-owner,
+.recipient-picker .actions > span,
+.picker-list small,
+.picker-list label > span > bdi {
+  font-size: 12px;
+  color: var(--ce-muted);
+}
+.picker-owner {
+  margin-top: -9px;
+}
+.picker-list.ce-panel {
+  min-width: 0;
+  height: clamp(112px, 36dvh, 298px);
+  padding: 6px;
+  border-radius: 17px;
+  background: var(--ce-well);
+  box-shadow: var(--ce-tiny-inset);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.picker-list label,
+.picker-list strong,
+.picker-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.picker-list label {
+  padding: 7px 10px;
+  border-radius: 11px;
+  cursor: pointer;
+}
+.picker-list label:has(:disabled) {
+  color: var(--ce-muted);
+  cursor: default;
+}
+.picker-list label:hover:not(:has(:disabled)),
+.picker-list label:has(:checked:enabled) {
+  background: var(--ce-recess);
+}
+.picker-list label > span:not(.ce-check) {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+.picker-list strong {
+  min-width: 0;
+  gap: 5px;
+  font-weight: 550;
+}
+.picker-list strong svg {
+  color: light-dark(#ae7623, #ebbb67);
+  flex: none;
+}
+.picker-list label > small {
+  max-width: 30%;
+}
+.picker-owner,
+.picker-list :is(bdi, small) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker-status {
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  text-align: center;
+}
+.recipient-picker .actions > span {
+  margin-right: auto;
 }
 .manual-tools {
   gap: 3px;
@@ -275,6 +371,7 @@
   }
   .address-row {
     padding: 0 2px;
+    gap: 5px;
   }
   .address-row input,
   .address-row .sender.ce-button {

@@ -32,6 +32,8 @@ import {
   Star,
   Trash2,
   Undo2,
+  UserRoundPlus,
+  ContactRound,
   X,
 } from "lucide-react"
 import { call, getError, type Letter, type Message, type Session } from "./api"
@@ -41,6 +43,7 @@ import { destinations, messageLetter, type MailAction } from "./mail-actions"
 import type { Folder } from "./folders"
 import { MenuItem } from "./ContextMenu"
 import { ReaderAI, ReaderSummary, readerTask } from "./ReaderAI"
+import { StreamPreview, useStreamPreview } from "./StreamPreview"
 import { SourceMail, type Summary, type SummaryLink } from "./SummaryLinks"
 import { bindReaderLinks } from "./reader-links"
 import { formattedBody, plainBody, ReaderBody } from "./ReaderBody"
@@ -197,9 +200,10 @@ export function Reader({
   const { en, t } = useLocale()
   const { email, local } = session.account
   const [working, setBusy] = useState(false)
-  const busy = working || menuBusy || !!preview
-  const schedule = useMessageEvent(session, folder, preview ? undefined : m, busy)
   const [error, setError] = useState("")
+  const translating = useStreamPreview(setError)
+  const busy = working || translating.busy || menuBusy || !!preview
+  const schedule = useMessageEvent(session, folder, preview ? undefined : m, busy)
   const [info, setInfo] = useState(false)
   const detailsId = useId()
   const [plain, setPlain] = useState(false)
@@ -216,6 +220,10 @@ export function Reader({
   const isDraft = folder === "drafts"
   const toSelf = m.from.toLowerCase() === email.toLowerCase()
   const outgoing = folder === "sent" || isDraft || toSelf
+  const savedSender =
+    session.state.prefs.email === email &&
+    session.state.contacts?.some((p) => p.email.toLowerCase() === m.from.toLowerCase())
+  const senderAction = savedSender ? t("查看联系人", "View contact") : t("添加到通讯录", "Add to contacts")
   const model = session.state.model.name
   const demo = local && !model && target === "en" ? demoEnglish[m.id] : undefined
   const body = m.body || m.preview
@@ -246,11 +254,22 @@ export function Reader({
     void run(() => onAction(action))
   }
   function translate() {
-    void run(async () => {
-      const text = demo ?? (await readerTask(m.body, "translateText", target, en)).body
+    if (busy) return
+    function display(text: string) {
       setTranslation({ language: target, text })
       setDialog(undefined)
-    })
+    }
+    if (demo) return display(demo)
+    void translating.run(
+      (show, signal) => readerTask(m.body, "translateText", target, en, show, signal),
+      (answer) => display(answer.body),
+    )
+  }
+  function dismiss() {
+    if (busy && !translating.busy) return
+    translating.cancel()
+    setDialog(undefined)
+    setError("")
   }
   function showReader() {
     void run(async () => {
@@ -447,6 +466,19 @@ export function Reader({
               <div>
                 <b dir="auto">{name}</b>
                 {name !== m.from && <bdi dir="ltr">{m.from}</bdi>}
+                {!outgoing && m.from.includes("@") && (
+                  <button
+                    type="button"
+                    className="sender-contact"
+                    aria-label={senderAction}
+                    title={senderAction}
+                    aria-haspopup={savedSender ? undefined : "dialog"}
+                    disabled={busy}
+                    onClick={() => session.openContacts({ name: m.fromName, email: m.from })}
+                  >
+                    {savedSender ? <ContactRound size={15} /> : <UserRoundPlus size={15} />}
+                  </button>
+                )}
               </div>
               <button
                 aria-controls={detailsId}
@@ -620,10 +652,7 @@ export function Reader({
           }
           closeLabel={t("关闭", "Close")}
           onOpenChange={(v) => {
-            if (!v && !busy) {
-              setDialog(undefined)
-              setError("")
-            }
+            if (!v) dismiss()
           }}
         >
           <div className="form-stack">
@@ -665,6 +694,9 @@ export function Reader({
                   ]}
                   onValueChange={setTarget}
                 />
+                {translating.preview && (
+                  <StreamPreview text={translating.preview} label={t("译文预览", "Translation preview")} />
+                )}
                 <p>
                   {demo
                     ? t("本机示例附有英文译文。", "This demo includes an offline translation.")
@@ -679,15 +711,7 @@ export function Reader({
                         )}
                 </p>
                 <div className="actions">
-                  <Button
-                    disabled={busy}
-                    onClick={() => {
-                      setDialog(undefined)
-                      setError("")
-                    }}
-                  >
-                    {t("取消", "Cancel")}
-                  </Button>
+                  <Button onClick={dismiss}>{t("取消", "Cancel")}</Button>
                   {canTranslate ? (
                     <Button variant="primary" loading={busy} disabled={busy} onClick={translate}>
                       <Languages size={16} />
