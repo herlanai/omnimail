@@ -1,21 +1,12 @@
 import { useId, useMemo, useState, type ReactNode } from "react"
-import {
-  Avatar,
-  Button,
-  Dialog,
-  IconButton,
-  Popover,
-  SegmentedControl,
-  Skeleton,
-  Surface,
-} from "@openvibekit/ceraui"
+import { createRoot } from "react-dom/client"
+import { Avatar, Button, Dialog, IconButton, SegmentedControl, Skeleton, Surface } from "@openvibekit/ceraui"
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   ChevronDown,
   Copy,
-  Ellipsis,
   ExternalLink,
   Forward,
   FolderInput,
@@ -47,7 +38,8 @@ import { ReaderAI, ReaderSummary, readerTask } from "./ReaderAI"
 import { StreamPreview, useStreamPreview } from "./StreamPreview"
 import { SourceMail, type Summary, type SummaryLink } from "./SummaryLinks"
 import { bindReaderLinks } from "./reader-links"
-import { formattedBody, plainBody, ReaderBody } from "./ReaderBody"
+import { formattedBody, plainBody, ReaderBody, ReaderMenu } from "./ReaderBody"
+import { PreviewImageMenu, useReaderImages, type ImageSource } from "./ReaderImages"
 import { ReaderAttachments } from "./ReaderAttachments"
 import { useMessageEvent } from "./ReaderCalendar"
 import readerHTML from "./reader-html.css?inline"
@@ -100,8 +92,9 @@ export function previewWindow(
     dark,
     en,
     rich,
+    query,
     summary,
-  }: { dark: boolean; en: boolean; rich: DocumentFragment | null; summary?: string },
+  }: { dark: boolean; en: boolean; rich: DocumentFragment | null; query: ImageSource; summary?: string },
   view = openPreview(),
 ) {
   if (!view) return false
@@ -119,8 +112,19 @@ export function previewWindow(
   const style = doc.createElement("style")
   style.textContent = `
     ${readerHTML}
-    .reader-body{color-scheme:${dark ? "dark" : "light"};--ce-muted:light-dark(#686661,#bcbab4);
+    body{color-scheme:${dark ? "dark" : "light"};--ce-muted:light-dark(#686661,#bcbab4);
       --ce-well:light-dark(#f4f4f4,#343434);--ce-line:light-dark(#47392623,#ffffff26)}
+    .preview-head{display:flex;align-items:flex-start;gap:12px;margin-block:1.25em}
+    .preview-head h2{margin:0;flex:1;min-width:0}
+    .preview-more button{display:flex;align-items:center;justify-content:center;border:0;
+      border-radius:12px;min-width:35px;min-height:35px;color:inherit;background:transparent;cursor:pointer}
+    .preview-more button:hover,.preview-more button:focus-visible,.preview-more:has(:popover-open)>button{
+      background:var(--ce-well)}
+    .preview-more [role=menu]{margin:0;padding:7px;border:1px solid var(--ce-line);border-radius:17px;
+      background:light-dark(#faf8f4,#302f2f);color:inherit;box-shadow:0 6px 18px #0002}
+    .preview-more .menu-option{gap:10px;justify-content:start;padding:8px 11px;width:100%;
+      font:500 14px/1.4 system-ui}
+    .preview-more .menu-option small{color:var(--ce-muted);margin-left:auto}
     .summary{margin:0 0 20px;padding:12px 16px;border:1px solid #987bc42b;background:#987bc414;border-radius:16px;font-size:14px}
     .summary summary{font-weight:600;color:${dark ? "#c9b5f3" : "#705499"};cursor:pointer}
     .summary p{white-space:pre-wrap;margin:6px 0 0}
@@ -144,6 +148,17 @@ export function previewWindow(
   if (!rich) text.style.whiteSpace = "pre-wrap"
   text.append(doc.importNode(rich || plainBody(m.body || m.preview), true))
   bindReaderLinks(text)
+  if (rich?.querySelector("img[data-reader-image]")) {
+    const head = doc.createElement("header")
+    const more = doc.createElement("div")
+    head.className = "preview-head"
+    more.className = "preview-more"
+    title.replaceWith(head)
+    head.append(title, more)
+    const root = createRoot(more)
+    root.render(<PreviewImageMenu rich={rich} query={query} body={text} en={en} />)
+    view.addEventListener("pagehide", () => root.unmount(), { once: true })
+  }
   doc.body.append(text)
   return true
 }
@@ -225,6 +240,7 @@ export function Reader({
   const source = preview ? undefined : m.richBody
   const formatted = useMemo(() => formattedBody(source, dark, reflow), [source, dark, reflow])
   const rich = plain ? null : formatted
+  const { article, imageItems } = useReaderImages(query, rich, en)
   const moves = destinations(folder)
   const name = m.fromName || m.from
   const date = new Date(m.date).toLocaleString(en ? "en" : "zh-CN", {
@@ -268,7 +284,7 @@ export function Reader({
   function showReader() {
     void run(async () => {
       if (session.state.desktop) await call("mail.reader", { query, english: en, plain, reflow })
-      else if (!previewWindow(m, { dark, en, rich, summary: summary?.text }))
+      else if (!previewWindow(m, { dark, en, rich, query, summary: summary?.text }))
         throw new Error(t("请允许打开阅读窗口", "Allow pop-ups to open the reader."))
     })
   }
@@ -362,20 +378,7 @@ export function Reader({
           )}
           {tool(t("独立窗口", "Open in new window"), ExternalLink, showReader)}
           {tool(t("翻译邮件", "Translate message"), Languages, () => show("translate"), !!translation)}
-          <Popover
-            role="menu"
-            align="end"
-            className="mail-menu reader-menu"
-            aria-label={t("邮件菜单", "Message menu")}
-            triggerProps={{
-              variant: "ghost",
-              size: "sm",
-              disabled: busy,
-              "aria-label": t("更多操作", "More actions"),
-              title: t("更多操作", "More actions"),
-            }}
-            trigger={<Ellipsis size={19} />}
-          >
+          <ReaderMenu disabled={busy}>
             {(close) => {
               const item = (Icon: typeof Reply, label: string, fn: () => void, danger = false) => (
                 <MenuItem
@@ -403,10 +406,11 @@ export function Reader({
                   {item(Sparkles, t("用这封邮件…", "Use this message…"), () => show("use"))}
                   <hr />
                   {item(Languages, t("翻译邮件", "Translate message"), () => show("translate"))}
+                  {imageItems?.(close)}
                   {reloadLayout &&
                     item(
                       RefreshCw,
-                      t("重新加载原信排版与链接", "Reload original formatting and links"),
+                      t("重新加载原信排版、链接和图片", "Reload original formatting, links and images"),
                       () => {
                         void run(async () => {
                           await reloadLayout()
@@ -419,7 +423,7 @@ export function Reader({
                 </>
               )
             }}
-          </Popover>
+          </ReaderMenu>
         </div>
       </div>
       {error && !dialog && <p role="alert">{error}</p>}
@@ -563,6 +567,7 @@ export function Reader({
           ) : (
             <ReaderBody
               rich={rich}
+              article={article}
               text={body}
               desktop={session.state.desktop}
               onError={setError}

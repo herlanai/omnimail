@@ -40,10 +40,12 @@ export const unconfirmedSend = "发送结果未确认，请先在原邮箱核实
 export async function call<K extends keyof Services>(
   method: K,
   input: Services[K]["input"],
+  signal?: AbortSignal,
 ): Promise<Services[K]["output"]> {
   let result: Services[K]["output"]
   try {
     result = await api.call(method, input, {
+      signal,
       timeoutMs:
         method === "mail.send" || method === "account.connect" || method === "account.test" ? 180000 : 105000,
     })

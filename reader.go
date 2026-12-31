@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing/fstest"
 	"time"
 	"unicode"
@@ -32,17 +33,18 @@ import (
 
 // Only visible headers, text, the optional summary and sanitized fragment cross the pipe.
 type ReaderInput struct {
-	Subject  string `json:"subject"`
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Date     string `json:"date"`
-	Body     string `json:"body"`
-	Summary  string `json:"summary,omitempty"`
-	RichBody string `json:"richBody,omitempty"`
-	Reflow   bool   `json:"reflow,omitempty"`
-	Dark     bool   `json:"dark"`
-	Glaze    string `json:"glaze"`
-	English  bool   `json:"english"`
+	Subject      string `json:"subject"`
+	From         string `json:"from"`
+	To           string `json:"to"`
+	Date         string `json:"date"`
+	Body         string `json:"body"`
+	Summary      string `json:"summary,omitempty"`
+	RichBody     string `json:"richBody,omitempty"`
+	ManualImages bool   `json:"manualImages,omitempty"`
+	Reflow       bool   `json:"reflow,omitempty"`
+	Dark         bool   `json:"dark"`
+	Glaze        string `json:"glaze"`
+	English      bool   `json:"english"`
 }
 
 func readerSnapshot(r ReaderRequest, m mailbox.Message, p service.Prefs) ReaderInput {
@@ -56,6 +58,7 @@ func readerSnapshot(r ReaderRequest, m mailbox.Message, p service.Prefs) ReaderI
 	if !r.Plain {
 		snapshot.Reflow = r.Reflow
 		snapshot.RichBody = m.RichBody
+		snapshot.ManualImages = m.Folder == "drafts" || r.Query.Folder == "drafts" || m.RichBody == ""
 		if snapshot.RichBody == "" {
 			// Local drafts may have editor HTML only. Never pass that source through.
 			snapshot.RichBody = mailbox.SafeHTML(m.HTML)
@@ -455,12 +458,24 @@ func readerPage(r ReaderInput) (http.Handler, error) {
 }
 
 func readerPageWith(r ReaderInput, open func(context.Context, LinkInput) service.Status) (http.Handler, error) {
+	return readerPageWithImages(r, open, mailbox.FetchRemoteImage)
+}
+
+func readerPageWithImages(r ReaderInput, open func(context.Context, LinkInput) service.Status, fetch readerImageFetcher) (http.Handler, error) {
 	links := readerLinks{}
+	images := &readerImages{source: links.formatted(readerFragment(r))}
+	formatted := images.body()
+	if images.Total > 0 && !r.ManualImages {
+		// Only the initial display may trigger a local request. The hide
+		// action stays valid even if the first download is still in flight.
+		images.Nonce, images.HideKey = rand.Text(), rand.Text()
+	}
 	data := struct {
 		ReaderInput
+		Images               *readerImages
 		Formatted, Plain     template.HTML
 		HasLinks, OpenFailed bool
-	}{ReaderInput: r, Formatted: links.formatted(readerFragment(r))}
+	}{ReaderInput: r, Images: images, Formatted: formatted}
 	if data.Formatted == "" {
 		data.Plain = links.plain(r.Body)
 	}
@@ -469,19 +484,46 @@ func readerPageWith(r ReaderInput, open func(context.Context, LinkInput) service
 	if err := readerTemplate.Execute(&buf, data); err != nil {
 		return nil, errReader
 	}
+	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mu.Lock()
+		defer mu.Unlock()
+		policy := "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+		if images.Nonce != "" {
+			policy += "; script-src 'nonce-" + images.Nonce + "'; connect-src 'self'"
+		}
+		w.Header().Set("Content-Security-Policy", policy)
 		switch req.Method {
 		case http.MethodGet, http.MethodHead:
 			_, _ = w.Write(buf.Bytes())
 		case http.MethodPost:
 			req.Body = http.MaxBytesReader(w, req.Body, 256)
 			site := req.Header.Get("Sec-Fetch-Site")
-			if (site != "" && site != "same-origin") || req.ParseForm() != nil || len(req.PostForm) != 1 || len(req.PostForm["link"]) != 1 {
+			if (site != "" && site != "same-origin") || req.ParseForm() != nil || len(req.PostForm) != 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if keys := req.PostForm["images"]; len(keys) == 1 {
+				if !images.action(req.Context(), keys[0], fetch) {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				data.Formatted = images.body()
+				buf.Reset()
+				if err := readerTemplate.Execute(&buf, data); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				// Reloading the window must not resubmit a download.
+				w.Header().Set("Location", req.URL.EscapedPath())
+				w.WriteHeader(http.StatusSeeOther)
+				return
+			}
+			if len(req.PostForm["link"]) != 1 {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -554,6 +596,23 @@ header > h1 { flex:1; min-width:0; font-size:clamp(20px,3vw,25px); letter-spacin
 article > dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:5px 18px; margin:24px 0; color:var(--muted); font-size:13px }
 article > dl > dd { margin:0; color:var(--ink); unicode-bidi:plaintext }
 article > hr { margin:0; border:0; height:1px; background:var(--line); box-shadow:0 1px var(--edge) }
+{{if .Images.Total}}
+button.stamp { border:0; cursor:pointer; padding:0; color:var(--ink); anchor-name:--reader-more }
+button.stamp:is(:active,:has(+ :popover-open)) { box-shadow:inset 1px 2px 4px var(--shade) }
+#reader-actions { position:fixed; inset:auto; margin:0; padding:7px; border:0; border-radius:17px;
+  position-anchor:--reader-more;
+  top:calc(max(48px,var(--omnigo-titlebar-height,44px),var(--omnigo-titlebar-controls-bottom,31px)) + 62px + clamp(22px,5.5vw,48px));
+  right:calc(max(clamp(16px,4.5vw,40px),50vw - 380px) + clamp(22px,5.5vw,48px));
+  top:calc(anchor(bottom) + 8px); right:anchor(right);
+  width:min(212px,100vw - 32px); max-height:50vh; overflow:auto; color:var(--ink);
+  background:color-mix(in srgb,var(--glaze) 60%,var(--base));
+  box-shadow:inset 1px 1px 1px var(--edge),inset -1px -1px 2px var(--shade),1px 3px 6px var(--shade),6px 12px 30px var(--shade) }
+.reader-images span { display:block; padding:4px 11px; color:var(--muted); font-size:12px }
+.reader-images button:not([hidden]) { display:flex; align-items:center; gap:10px; padding:8px 11px; width:100%;
+  font:inherit; font-weight:500; text-align:start; cursor:pointer; color:inherit; border:0; border-radius:10px; background:transparent }
+.reader-images svg { color:var(--muted); flex:none; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+.reader-images button:is(:hover,:focus-visible) { background:var(--line) }
+{{end}}
 .message { margin:26px 0 0; font-size:16px; line-height:1.8; white-space:pre-wrap; unicode-bidi:plaintext; tab-size:4 }
 .formatted { margin-top:26px; overflow:auto; font-size:16px; line-height:1.5; unicode-bidi:isolate }
 .formatted:has([style*="color:"]) { color-scheme:light; color:#202124; background:#fff }
@@ -611,8 +670,29 @@ article > hr { margin:0; border:0; height:1px; background:var(--line); box-shado
 {{if .OpenFailed}}<p role="alert">{{if .English}}Could not open the link. Check your default browser.{{else}}无法打开链接，请检查默认浏览器{{end}}</p>{{end}}
 <header>
 <h1 dir="auto">{{if .Subject}}{{.Subject}}{{else if .English}}No subject{{else}}无主题{{end}}</h1>
+{{if .Images.Total}}
+{{$more := "更多操作"}}{{if .English}}{{$more = "More actions"}}{{end}}
+<button class="stamp" type="button" popovertarget="reader-actions" aria-label="{{$more}}" title="{{$more}}">
+<svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
+</button>
+<div id="reader-actions" popover="auto">
+{{with .Images}}<form class="reader-images" method="post" aria-label="{{$more}}">
+{{if .Nonce}}<span role="status">{{if $.English}}Loading images…{{else}}正在加载图片…{{end}}</span>
+{{else if .Failed}}<span role="status">{{if $.English}}Failed to load {{.Failed}} of {{.Total}} images{{else}}{{.Failed}} 张图片加载失败{{end}}</span>{{end}}
+{{if .LoadKey}}<button type="submit" name="images" value="{{.LoadKey}}" {{if .Nonce}}hidden{{end}} title="{{if $.English}}Image hosts may learn you opened this message{{else}}图片提供方可能获知你打开了此邮件{{end}}">
+{{if or .Failed .Nonce}}<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15.36-6.36L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.36 6.36L3 16M3 21v-5h5"/></svg>
+{{if $.English}}Retry images{{else}}重试图片{{end}}
+{{else}}<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+{{if $.English}}Load images{{else}}加载图片{{end}}{{end}}</button>{{end}}
+{{if .HideKey}}<button type="submit" name="images" value="{{.HideKey}}">
+<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path d="M2 2l20 20M9 3h10a2 2 0 0 1 2 2v10l-5-5-1 1M20.5 20.5 19 21H5a2 2 0 0 1-2-2V5l1-1M5 21l8-8"/></svg>
+{{if $.English}}Hide images{{else}}隐藏图片{{end}}</button>{{end}}
+</form>{{end}}
+</div>
+{{else}}
 <div class="stamp" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round">
 <rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M3 6.5 11 12a2 2 0 0 0 2 0l8-5.5"/></svg></div>
+{{end}}
 </header>
 <dl>
 <dt>{{if .English}}From{{else}}发件人{{end}}</dt><dd>{{if .From}}{{.From}}{{else}}—{{end}}</dd>
@@ -632,5 +712,29 @@ article > hr { margin:0; border:0; height:1px; background:var(--line); box-shado
 {{end}}
 </article>
 </main>
+{{if .Images.Nonce}}<script nonce="{{.Images.Nonce}}">
+// Fetch the same sanitized page the initial load button would return.
+// Keep the article readable and its scroll position intact while waiting.
+(async () => {
+  const form = document.querySelector('.reader-images')
+  const load = form.querySelector('button[hidden]')
+  const job = new AbortController()
+  form.addEventListener('submit', () => job.abort())
+  try {
+    const response = await fetch(location.pathname, {
+      method: 'POST', body: new URLSearchParams({images: load.value}), signal: job.signal
+    })
+    if (!response.ok) throw new Error()
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html')
+    if (job.signal.aborted) return
+    document.querySelector('.formatted').replaceWith(page.querySelector('.formatted'))
+    form.replaceWith(page.querySelector('.reader-images'))
+  } catch {
+    if (job.signal.aborted) return
+    form.querySelector('span').textContent = document.documentElement.lang === 'en' ? 'Image loading failed' : '图片加载失败'
+    load.hidden = false
+  }
+})()
+</script>{{end}}
 </body>
 </html>`))

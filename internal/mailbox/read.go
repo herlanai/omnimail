@@ -454,7 +454,7 @@ func (m *Message) readMIME(reader *mail.Reader, full bool) {
 		}
 	}
 	if full {
-		m.RichBody = cleanRichBody(rich, images)
+		m.RichBody = cleanRichBody(rich, images, true)
 		if invitation != nil && int64(len(invitation)) <= left && !slices.ContainsFunc(m.Attachments, func(a Attachment) bool {
 			return strings.EqualFold(path.Ext(a.Name), ".ics")
 		}) {

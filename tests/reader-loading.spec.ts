@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { expect, test, type Page, type Route } from "@playwright/test"
 
 const email = "lin@demo.invalid"
@@ -48,6 +49,18 @@ async function openInbox(page: Page, protocol = "imap") {
         desktop: false,
       })
     if (method === "mail.list") return respond({ messages, error: "" })
+    if (method === "mail.image") {
+      expect(params).toEqual({
+        email,
+        folder: "inbox",
+        id: messages[0].id,
+        url: "https://stats.example.invalid/graph",
+      })
+      return respond({
+        data: "data:image/png;base64," + readFileSync("assets/mark.png").toString("base64"),
+        error: "",
+      })
+    }
     if (method === "mail.read") {
       pending.set(params.id, route)
       return
@@ -78,7 +91,7 @@ async function openInbox(page: Page, protocol = "imap") {
       body: message.subject + "完整正文",
       richBody:
         phase === "reload"
-          ? '<div style="background-color:#002255;color:white">原信排版</div><a href="https://stats.example.invalid/">查看统计</a>'
+          ? '<div style="background-color:#002255;color:white">原信排版</div><a href="https://stats.example.invalid/">查看统计</a><img data-reader-image="https://stats.example.invalid/graph" alt="统计图">'
           : undefined,
       attachmentsDeferred: phase === "deferred",
       attachments: phase === "files" ? [{ name: message.subject + ".txt", data: "dGVzdA==" }] : undefined,
@@ -204,6 +217,8 @@ test("reload only the selected IMAP layout without losing cached text, files or 
   await reload()
   await finish(0, "", "reload")
   await expect(body.getByText("原信排版")).toHaveCSS("background-color", "rgb(0, 34, 85)")
+  await expect(body.getByAltText("统计图")).toBeVisible()
+  await expect(body.locator("img[src]")).toHaveCount(1)
   await expect(page.getByRole("link", { name: "下周排期.txt" })).toBeVisible()
   await page.getByRole("button", { name: "查看纯文本" }).click()
   await expect(body).toHaveText("下周排期完整正文")
@@ -218,8 +233,9 @@ test("reload links in a cached POP3 delivery on demand", async ({ page }) => {
   await expect(page.locator(".reader-body")).toHaveText("下周排期完整正文")
   await expect(stats).toHaveCount(0)
   await page.getByRole("button", { name: "更多操作", exact: true }).click()
-  await page.getByRole("menuitem", { name: "重新加载原信排版与链接" }).click()
+  await page.getByRole("menuitem", { name: "重新加载原信排版、链接和图片" }).click()
   await finish(0, "", "reload")
   await expect(stats).toHaveAttribute("href", "https://stats.example.invalid/")
+  await expect(page.locator(".reader-body img[src]")).toHaveCount(1)
   expect(marked).toEqual([])
 })

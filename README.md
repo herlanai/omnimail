@@ -137,11 +137,13 @@ In [split view](docs/en/mail-split.png), select a message on the left to read it
 
 Use the arrows to read the previous or next message in the current results. Expand the sender details, switch to plain text, or preview supported image and text attachments.
 
-Under **Settings → Mail accounts → Message layout**, **Original** preserves the sender’s colors, columns and spacing where supported. This is the default. Choose **Reflow** to remove background colors, use the app’s typography and fit the text to the reading pane. Both modes keep data tables and embedded images. The choice applies across accounts without changing stored messages. Remote images and scripts stay blocked.
+Under **Settings → Mail accounts → Message layout**, **Original** preserves the sender’s colors, columns and spacing where supported. This is the default. Choose **Reflow** to remove background colors, use the app’s typography and fit the text to the reading pane. Both modes keep data tables and embedded images and block scripts. The choice applies across accounts without changing stored messages.
+
+OmniMail loads remote images automatically when you open a formatted message. Image hosts may learn you opened the email. Background sync and browsing the message list do not request remote images. Open **More actions** in the top toolbar and choose **Hide images** or **Load images**. If any images fail to load, the menu also offers **Retry images** to fetch just those images again. Downloads stay in memory for the current reading view. OmniMail supports PNG, JPEG, GIF and WebP files up to 1 MiB per remote image.
 
 Click a web link or linked button to open it in your default browser on desktop or in a new tab on the web. Links to sections of the current message scroll within the reader. Reading a message never follows these links automatically.
 
-If an older cached message is missing styles or links, choose **More actions → Reload original formatting and links**. For IMAP messages and identifiable POP3 deliveries, OmniMail retrieves just that message and refreshes only its formatting and links. The local copy stays intact if the original is missing or cannot be verified.
+If an older cached message is missing images, styles or links, choose **More actions → Reload original formatting, links and images**. For IMAP messages and identifiable POP3 deliveries, OmniMail retrieves just that message and refreshes its formatting, links and image references. The local copy stays intact if the original is missing or cannot be verified.
 
 **New mail.** While OmniMail runs, it monitors each connected Inbox independently. IMAP uses IDLE where available and otherwise checks about every 30 seconds. POP3 checks every five minutes. The first sync establishes a baseline without alerting you about old messages. Later unread arrivals in the primary Inbox update the list and unread count.
 

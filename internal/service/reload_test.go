@@ -25,7 +25,7 @@ func TestReloadRichBodyKeepsLocalMailState(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.OnMail = func(MailUpdate) { t.Fatal("reading fired a delivery event") }
-	const rich = "<p style=\"background-color:navy;color:white\">Full layout</p>"
+	const rich = `<p style="background-color:navy;color:white">Full layout</p><img data-reader-image="https://img.example.org/photo" alt="">`
 	var revision uint64
 	result := s.readWith(t.Context(), q, func(_ context.Context, account mailbox.Account, folder, id string) (mailbox.Message, error) {
 		if account.Email != q.Email || folder != "inbox" || id != m.ID {
@@ -54,6 +54,9 @@ func TestReloadRichBodyKeepsLocalMailState(t *testing.T) {
 		t.Fatal("reloading a fragment invalidated the folder refresh")
 	}
 	reopened := openDemo(t, s.dir)
+	if !reopened.hasReaderImage(ImageQuery{q.Email, q.Folder, q.ID, "https://img.example.org/photo"}) {
+		t.Fatal("original image reference missing after refreshing an older cached message")
+	}
 	saved, err := reopened.cachedMessage(reopened.read(), q.Email, q.ID)
 	m.RichBody, m.Starred = rich, true
 	if err != nil || !reflect.DeepEqual(saved, m) {

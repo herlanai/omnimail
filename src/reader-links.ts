@@ -1,6 +1,6 @@
 // Only rebuild web links. A relative URL must never resolve against the app's
 // own loopback server, and a sender cannot choose a different OS handler.
-function webURL(raw: string) {
+export function webURL(raw: string) {
   const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)?.[1]
   if (
     !authority ||

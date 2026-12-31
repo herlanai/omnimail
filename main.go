@@ -89,6 +89,7 @@ func register(ctx context.Context, s *service.Service) *bindings {
 	bind(b, "model.configure", s.Configure)
 	bind(b, "mail.list", s.List)
 	bind(b, "mail.read", s.Read)
+	bind(b, "mail.image", s.ReaderImage)
 	bind(b, "mail.summarySources", s.SummarySources)
 	bind(b, "mail.saveSummary", s.SaveSummary)
 	var desktop *omnigo.Application

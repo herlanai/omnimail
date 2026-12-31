@@ -24,7 +24,7 @@ const richLimit = 2 << 20
 // SafeHTML produces a read-only fragment for a local draft or sent message.
 // Remote mail uses the same policy with its own bounded MIME image map.
 func SafeHTML(source string) string {
-	return cleanRichBody(source, relatedImages{})
+	return cleanRichBody(source, relatedImages{}, false)
 }
 
 // IsWebLink validates the original destination before either rendering a
@@ -212,9 +212,9 @@ func hiddenReaderNode(n *html.Node) bool {
 	return false
 }
 
-// Reconstruct the fragment from a small grammar. Only validated links and
-// verified inline raster images can carry destinations.
-func cleanRichBody(source string, images relatedImages) string {
+// Reconstruct the fragment from a small grammar. Only locally verified
+// raster images get src. A remote candidate is always inert metadata.
+func cleanRichBody(source string, images relatedImages, incoming bool) string {
 	if source == "" || len(source) > richLimit {
 		return ""
 	}
@@ -241,7 +241,7 @@ func cleanRichBody(source string, images relatedImages) string {
 	}
 	var out strings.Builder
 	visible := false
-	remaining, pixels, count := inlineBytes, 12_000_000, 64
+	remaining, pixels, count, remoteLeft := inlineBytes, 12_000_000, 64, 32
 	var visit func(*html.Node, string)
 	visit = func(n *html.Node, cellPadding string) {
 		if n.Namespace != "" || out.Len() > richLimit {
@@ -266,31 +266,26 @@ func cleanRichBody(source string, images relatedImages) string {
 			"audio", "video", "canvas", "form", "button", "input", "textarea", "select", "svg", "math":
 			return
 		case "img":
-			var src, alt string
-			var width int
-			for _, a := range n.Attr {
-				switch a.Key {
-				case "src":
-					src = a.Val
-				case "alt":
-					alt = html.EscapeString(a.Val)
-				case "width":
-					width, _ = strconv.Atoi(a.Val)
-				}
-			}
-			img := images.lookup(src)
-			if img.uri == "" || img.bytes > remaining || img.pixels > pixels || count == 0 {
+			alt := html.EscapeString(imageAttr(n, "alt"))
+			img, remote := images.readerSource(n, incoming)
+			switch {
+			case count > 0 && img.uri != "" && img.bytes <= remaining && img.pixels <= pixels:
+				remaining -= img.bytes
+				pixels -= img.pixels
+				out.WriteString(`<img src="`)
+				out.WriteString(img.uri)
+			case count > 0 && remoteLeft > 0 && remote != "" && !tinyImage(n, rule.css):
+				remoteLeft--
+				out.WriteString(`<img data-reader-image="`)
+				out.WriteString(html.EscapeString(remote))
+			default:
 				out.WriteString(alt)
 				visible = visible || strings.TrimSpace(alt) != ""
 				return
 			}
-			remaining -= img.bytes
-			pixels -= img.pixels
 			count--
-			out.WriteString(`<img src="`)
-			out.WriteString(img.uri)
 			out.WriteString(`" alt="` + alt + `"`)
-			if width > 0 && width <= 2000 {
+			if width, _ := strconv.Atoi(imageAttr(n, "width")); width > 0 && width <= 2000 {
 				out.WriteString(` width="` + strconv.Itoa(width) + `"`)
 			}
 			writeReaderAnchor(&out, n, targets)

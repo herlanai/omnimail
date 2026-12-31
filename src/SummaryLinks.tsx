@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Dialog, Spinner } from "@openvibekit/ceraui"
 import { readMessage, type Message, type Session } from "./api"
 import { useLocale } from "./locale"
-import { formattedBody, ReaderBody } from "./ReaderBody"
+import { formattedBody, ReaderBody, ReaderMenu } from "./ReaderBody"
+import { useReaderImages } from "./ReaderImages"
 import type { Services } from "./services.gen"
 
 export type EarlierMail = NonNullable<Services["mail.summarySources"]["output"]["messages"]>[number]
@@ -127,7 +128,11 @@ export function SourceMail({
   const [plain, setPlain] = useState(false)
   const { dark, reflow } = session.state.prefs
   const sourceHighlight = useMemo(() => ({ quote }), [quote])
-  const rich = useMemo(() => formattedBody(message?.richBody, dark, reflow), [message, dark, reflow])
+  const rich = useMemo(
+    () => (plain ? null : formattedBody(message?.richBody, dark, reflow)),
+    [message, dark, reflow, plain],
+  )
+  const { article, imageItems } = useReaderImages({ email, folder: source.folder, id: source.id }, rich, en)
   useEffect(() => {
     let active = true
     const { folder, id, date, headerId } = source
@@ -168,7 +173,10 @@ export function SourceMail({
       {message ? (
         <>
           <header className="source-headers">
-            <h2 dir="auto">{message.subject || t("无主题", "No subject")}</h2>
+            <div className="source-title">
+              <h2 dir="auto">{message.subject || t("无主题", "No subject")}</h2>
+              {imageItems && <ReaderMenu>{imageItems}</ReaderMenu>}
+            </div>
             <div>
               <bdi>{message.fromName || message.from}</bdi>
               {message.fromName && <bdi>{message.from}</bdi>}
@@ -186,7 +194,8 @@ export function SourceMail({
           </header>
           <ReaderBody
             text={message.body}
-            rich={plain ? null : rich}
+            article={article}
+            rich={rich}
             desktop={session.state.desktop}
             onError={setError}
             highlight={sourceHighlight}

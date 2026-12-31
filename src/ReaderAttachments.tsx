@@ -3,7 +3,7 @@ import { Dialog } from "@openvibekit/ceraui"
 import { Download, Eye, File, FileText, Paperclip } from "lucide-react"
 import type { Message } from "./api"
 import { useLocale } from "./locale"
-import { imageType } from "./ReaderBody"
+import { imageType } from "./ReaderImages"
 
 type Attachment = NonNullable<Message["attachments"]>[number]
 

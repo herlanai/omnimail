@@ -50,6 +50,10 @@
   height: auto;
   vertical-align: middle;
 }
+.reader-body img[data-reader-image]:not([src]),
+.reader-body img[data-reader-image][src] + .reader-image-alt {
+  display: none !important;
+}
 .reader-reflow table:not(.reader-layout) {
   max-width: 100%;
   border-collapse: collapse;

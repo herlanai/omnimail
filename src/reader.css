@@ -725,9 +725,14 @@ dialog.ce-modal.source-mail {
   color: var(--ce-muted);
 }
 .source-headers h2 {
+  flex: 1;
+  min-width: 0;
   font-size: 19px;
-  margin-bottom: 12px;
   line-height: 1.35;
+}
+.source-headers .source-title {
+  align-items: center;
+  margin-bottom: 12px;
 }
 .source-headers div {
   display: flex;

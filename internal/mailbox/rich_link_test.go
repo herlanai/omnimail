@@ -36,7 +36,7 @@ func TestReaderLinkSanitization(t *testing.T) {
 		<a href="#details">Details</a><a name="details"></a><p id="details">Duplicate target</p>
 		<a href="j&#x61;vascript:unsafe()">Unsafe scheme</a><a href="//tracker.invalid">Relative</a>
 		<a href="mailto:user@example.invalid">Mail</a><a href="https://user@tracker.invalid">Credentials</a>
-		<a href="#malformed%xx">Malformed</a><img src="https://tracker.invalid/pixel">`
+		<a href="#malformed%xx">Malformed</a><img src="https://tracker.invalid/pixel" width="1" height="1">`
 	got := SafeHTML(source)
 	for _, part := range []string{
 		`<a href="https://example.invalid/report?x=1&amp;y=2#chart"`, "color:#123456", "padding:12px",

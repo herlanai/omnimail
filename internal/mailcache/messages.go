@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/herlanai/omnimail/internal/mailbox"
+	"golang.org/x/net/html"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -87,6 +88,17 @@ func (db *DB) PlainText(id string, limit int) (string, error) {
 	var row message
 	err := db.sql.Select("body").Where("id = ? AND full = ? AND length(CAST(body AS BLOB)) <= ?", db.prefix+id, true, limit).Find(&row).Error
 	return row.Body, err
+}
+
+// Only an inert image marker in the stored, sanitized body authorizes a
+// download. Do not materialize attachments or match links in message text.
+func (db *DB) HasReaderImage(id, raw string) bool {
+	marker := `<img data-reader-image="` + html.EscapeString(raw) + `"`
+	var count int64
+	err := db.sql.Model(&message{}).
+		Where("id = ? AND full = ? AND instr(rich_body, ?) > 0", db.prefix+id, true, marker).
+		Count(&count).Error
+	return err == nil && count == 1
 }
 
 const dateKey = "2006-01-02T15:04:05.000000000"

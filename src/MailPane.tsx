@@ -430,6 +430,7 @@ export function MailPane({
                 dark,
                 en,
                 rich: formattedBody(message.richBody, dark, reflow),
+                query,
                 summary: message.aiSummary?.text,
               },
               view,
@@ -462,7 +463,7 @@ export function MailPane({
     if (message?.id !== id || !message.richBody)
       throw new Error(t("无法重新加载原信排版", "Couldn’t reload the original formatting."))
     setDetails((current) => (current?.id === id ? { ...current, richBody: message.richBody } : current))
-    notify(t("已重新加载原信排版与链接", "Original formatting and links reloaded"))
+    notify(t("已更新原信排版、链接和图片信息", "Original layout, links and image references refreshed"))
   }
 
   async function read(m: Message) {

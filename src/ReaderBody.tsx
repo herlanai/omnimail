@@ -1,7 +1,10 @@
-import { useLayoutEffect, useMemo, useRef } from "react"
+import { useLayoutEffect, useMemo, type ReactNode, type RefObject } from "react"
 import { useLocale } from "./locale"
 import { applyReaderStyles } from "./reader-styles"
-import { appendLinks, bindReaderLinks, readerLink } from "./reader-links"
+import { appendLinks, bindReaderLinks, readerLink, webURL } from "./reader-links"
+import { Popover } from "@openvibekit/ceraui"
+import { Ellipsis } from "lucide-react"
+import { isReaderImage } from "./ReaderImages"
 import { call, getError } from "./api"
 import { clearQuote, highlightQuote } from "./reader-highlight"
 import "./reader-html.css"
@@ -16,13 +19,6 @@ const drop = new Set(
     " ",
   ),
 )
-
-export function imageType(data: string) {
-  if (data.startsWith("iVBORw0KGgo")) return "png"
-  if (data.startsWith("/9j/")) return "jpeg"
-  if (/^R0lGOD[ld]h/.test(data)) return "gif"
-  if (/^UklGR.{6}XRUJQ/.test(data)) return "webp"
-}
 
 function hasContent(cell: HTMLTableCellElement) {
   return (
@@ -122,6 +118,7 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
   template.innerHTML = source
   const fragment = document.createDocumentFragment()
   let remaining = 16000
+  let remoteCount = 0
   function render(parent: ParentNode, into: HTMLElement | DocumentFragment, depth: number) {
     if (depth > 64) return false
     for (const node of parent.childNodes) {
@@ -148,10 +145,13 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
       if (tag === "img") {
         const src = node.getAttribute("src") || ""
         const alt = node.getAttribute("alt") || ""
-        const match = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(src)
-        if (match && imageType(match[2]) === match[1]) {
+        const remote = !src && node.dataset.readerImage
+        if (isReaderImage(src) || (remote && remoteCount < 32 && webURL(remote))) {
           const img = document.createElement("img")
-          img.src = src
+          if (remote) {
+            remoteCount++
+            img.dataset.readerImage = remote
+          } else img.src = src
           img.alt = alt
           if (node.dataset.readerAnchor) img.dataset.readerAnchor = node.dataset.readerAnchor
           img.decoding = "async"
@@ -160,6 +160,12 @@ export function formattedBody(source: string | undefined, dark: boolean, reflow 
           if (width > 0 && width <= 2000) img.width = width
           if (!reflow) applyReaderStyles(node, img)
           into.append(img)
+          if (remote && alt) {
+            const fallback = document.createElement("span")
+            fallback.className = "reader-image-alt"
+            fallback.textContent = alt
+            into.append(fallback)
+          }
         } else if (alt) into.append(alt)
         continue
       }
@@ -238,6 +244,7 @@ export function plainBody(text: string) {
 
 export function ReaderBody({
   rich,
+  article,
   text,
   desktop,
   onError,
@@ -245,6 +252,7 @@ export function ReaderBody({
   onPlain,
 }: {
   rich: DocumentFragment | null
+  article: RefObject<HTMLElement | null>
   text: string
   desktop: boolean
   onError: (message: string) => void
@@ -252,7 +260,6 @@ export function ReaderBody({
   onPlain: (plain: boolean) => void
 }) {
   const { t, en } = useLocale()
-  const article = useRef<HTMLElement | null>(null)
   const fallback = text || t("（没有可显示的纯文本内容）", "(No plain text to display)")
   const mount = useMemo(() => {
     const fragment = rich || plainBody(fallback)
@@ -270,7 +277,7 @@ export function ReaderBody({
           : undefined,
       )
     }
-  }, [rich, fallback, desktop, onError])
+  }, [rich, fallback, desktop, onError, article])
   useLayoutEffect(() => {
     const el = article.current
     if (!el || !highlight) return
@@ -292,5 +299,33 @@ export function ReaderBody({
       aria-label={t("邮件正文", "Message body")}
       className={"message-body reader-body " + (rich ? "reader-formatted" : "reader-prose")}
     />
+  )
+}
+
+export function ReaderMenu({
+  disabled,
+  children,
+}: {
+  disabled?: boolean
+  children: (close: () => void) => ReactNode
+}) {
+  const { t } = useLocale()
+  return (
+    <Popover
+      role="menu"
+      align="end"
+      className="mail-menu reader-menu"
+      aria-label={t("邮件菜单", "Message menu")}
+      triggerProps={{
+        variant: "ghost",
+        size: "sm",
+        disabled,
+        "aria-label": t("更多操作", "More actions"),
+        title: t("更多操作", "More actions"),
+      }}
+      trigger={<Ellipsis size={19} />}
+    >
+      {children}
+    </Popover>
   )
 }
