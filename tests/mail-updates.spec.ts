@@ -22,12 +22,13 @@ function message(subject: string, to = personal) {
 
 async function mailbox(page: Page, language = "zh", local = false) {
   const messages = [message("设计评审"), message("周报")]
-  const owner = (m: (typeof messages)[number]) => (m.folder === "inbox" ? m.to : m.from)
+  const owner = (m: (typeof messages)[number]) => (["sent", "drafts"].includes(m.folder) ? m.from : m.to)
   const state: State = {
     accounts: [personal, studio].map((email) => ({
       email,
       name: email === personal ? "林沐" : "设计工作室",
       local,
+      gmailCategories: !local && email === studio,
       unread: 0,
       drafts: 0,
       server: local ? undefined : { email, protocol: "imap", host: "imap.demo.invalid", port: 993 },
@@ -161,6 +162,115 @@ test("a mail update refreshes the cached inbox and preserves search and reading 
   await expect(filter).toHaveValue("设计")
   await expect(page.locator(".mail-row")).toHaveCount(3)
   expect(syncs).toEqual([personal])
+})
+
+test("an account signal outlasts the toast and its unread shortcut preserves the draft", async ({
+  page,
+}, info) => {
+  const { deliver, messages, state } = await mailbox(page)
+  const compose = page.getByRole("radio", { name: "新邮件" })
+  const subject = page.locator("#subject")
+  const profileSignal = page.locator(".profile .mail-signal")
+  const sender = page.getByRole("button", { name: "发件邮箱 " + personal })
+  const badges = page.locator("button.account-unread")
+  await compose.click()
+  await subject.fill("下周的项目安排")
+  // Two old unread messages belong only to the currently selected account.
+  await expect(profileSignal).toHaveCount(0)
+  const arrival = message("工作室新邮件", studio)
+  messages.unshift(arrival)
+  await deliver({ email: studio, newCount: 1, latestId: arrival.id })
+  await expect(subject).toBeFocused()
+  await page.getByRole("button", { name: "关闭新邮件提醒" }).click()
+  await expect(page.locator(".mail-alert")).toHaveCount(0)
+  await expect(profileSignal).toHaveAttribute("data-fresh", "true")
+  await expect(sender.locator(".mail-signal")).toHaveAttribute("data-fresh", "true")
+  await sender.click()
+  await expect(badges).toHaveText(["2", "1"])
+  const fresh = page.locator('button.account-unread[data-fresh="true"]')
+  await expect(fresh).toHaveText("1")
+  await page.screenshot({ path: info.outputPath("account-unread.png"), animations: "disabled" })
+  await fresh.click()
+  await expect(page.locator(".mail-row.unread")).toContainText(arrival.subject)
+  await expect(page.locator(".reading")).toHaveCount(0)
+  await expect(profileSignal).not.toHaveAttribute("data-fresh", "true")
+  expect(arrival.unread).toBe(true)
+  await page.locator(".mail-row").click()
+  await expect.poll(() => arrival.unread).toBe(false)
+  await compose.click()
+  await expect(subject).toHaveValue("下周的项目安排")
+  await expect(sender).toBeVisible()
+  await expect(profileSignal).toHaveCount(0)
+  await expect(sender.locator(".mail-signal")).toHaveCount(0)
+  expect(state.prefs.email).toBe(personal)
+})
+
+test("arrivals stay distinct across accounts and remain visible with the sidebar hidden", async ({
+  page,
+}, info) => {
+  const { deliver, messages } = await mailbox(page)
+  await page.getByRole("button", { name: "收起侧栏" }).click()
+  messages.unshift(message("工作室评审", studio), message("设计变更"))
+  await deliver({ email: studio, newCount: 1 }, { email: personal, newCount: 1 })
+  const indicator = '.mail-signal[data-fresh="true"]'
+  const expand = page.getByRole("button", { name: "展开侧栏" })
+  await expect(expand.locator(indicator)).toBeVisible()
+  const dismiss = page.getByRole("button", { name: "关闭新邮件提醒" })
+  await expect(dismiss).toHaveCount(2)
+  await dismiss.first().click()
+  await dismiss.click()
+  await expand.click()
+  const profile = page.locator(".profile")
+  await expect(profile).toHaveAccessibleDescription(`${personal} · 有新邮件 ${studio} · 有新邮件`)
+  await profile.click()
+  const fresh = page.locator('button.account-unread[data-fresh="true"]')
+  await expect(fresh).toHaveText(["3", "1"])
+  await fresh.first().click()
+  await expect(page.locator(".mail-row.unread")).toHaveCount(3)
+  await profile.click()
+  await expect(fresh).toHaveText("1")
+  await page.screenshot({ path: info.outputPath("account-profile.png"), animations: "disabled" })
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "切换深色" }).click()
+  await page.setViewportSize({ width: 390, height: 760 })
+  await expect(page.locator(".show-drawer").locator(indicator)).toBeVisible()
+  await page.locator(".list-tools .sender").click()
+  await expect(fresh).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath("account-narrow.png"), animations: "disabled" })
+  await fresh.click()
+  await expect(page.locator(".mail-row.unread")).toContainText("工作室评审")
+  await expect(page.locator(indicator)).toHaveCount(0)
+  await expect(page.locator(".show-drawer .mail-signal")).toBeVisible()
+})
+
+test("the account menu reconciles unread categories after a gap without counting stars or junk", async ({
+  page,
+}) => {
+  const { deliver, messages, state } = await mailbox(page, "en")
+  const profile = page.getByRole("button", { name: "Switch account " + personal })
+  await profile.click()
+  const badges = page.locator("button.account-unread")
+  await expect(badges).toHaveText("2")
+  const other = state.accounts![1]
+  other.unreadByFolder = { subscriptions: 100, starred: 1, sent: 2, junk: 1, trash: 3 }
+  await deliver({ email: studio, newCount: 0 })
+  await expect(badges).toHaveText(["2", "99+"])
+  const signal = profile.locator(".mail-signal")
+  await expect(signal).toBeVisible()
+  await expect(signal).not.toHaveAttribute("data-fresh", "true")
+
+  // A ready frame with no mail event refreshes counts while the picker is still open.
+  const social = { ...message("Studio invitation", studio), folder: "social", starred: true }
+  messages.push(social)
+  Object.assign(other.unreadByFolder, { subscriptions: 0, social: 1, updates: 2 })
+  other.folders = [{ id: "custom-project", name: "Projects", unread: 3 }]
+  await deliver()
+  await expect(badges).toHaveText(["2", "6"])
+  await expect(page.locator(".mail-alert")).toHaveCount(0)
+  await badges.last().click()
+  await expect(page.locator(".folder-title")).toHaveText("Social")
+  await expect(page.locator(".mail-row.unread")).toContainText(social.subject)
+  expect(state.prefs.email).toBe(personal)
 })
 
 test("legacy alerts without a message ID open the cached inbox without guessing or changing drafts", async ({
@@ -302,4 +412,5 @@ test("desktop mail notifications default on and can be turned off independently 
   await expect(page.getByRole("navigation").getByRole("button", { name: /^收件箱/ })).toContainText("3")
   await page.getByRole("button", { name: "关闭新邮件提醒" }).click()
   await expect(page.locator(".mail-alert")).toHaveCount(0)
+  await expect(page.locator(".profile .mail-signal")).toHaveAttribute("data-fresh", "true")
 })

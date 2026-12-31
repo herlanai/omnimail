@@ -1,8 +1,44 @@
 import { Button, IconButton, Popover, Avatar } from "@openvibekit/ceraui"
-import { Check, ChevronDown, ChevronsUpDown, Copy, Mail, Plus, Settings2, X } from "lucide-react"
-import { useState } from "react"
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
+  Copy,
+  Mail,
+  MailPlus,
+  Plus,
+  Settings2,
+  X,
+} from "lucide-react"
+import { useState, type ReactNode } from "react"
 import type { Draft, Session } from "./api"
 import { accountName, useLocale } from "./locale"
+
+type MailHint = { fresh: boolean; label: string }
+
+export function mailHint({ account, inboxes }: Session, en: boolean): MailHint | undefined {
+  const pending = inboxes.filter((i) => i.fresh || (i.account.email !== account.email && i.unread))
+  if (!pending.length) return
+  return {
+    fresh: pending.some((i) => i.fresh),
+    label: pending
+      .map(({ account, unread, fresh }) => {
+        const status = fresh ? (en ? "New mail" : "有新邮件") : en ? `${unread} unread` : `${unread} 封未读`
+        return `${account.email} · ${status}`
+      })
+      .join("\n"),
+  }
+}
+
+export function MailIcon({ hint, children }: { hint?: MailHint; children: ReactNode }) {
+  return (
+    <span className="mail-icon" aria-hidden="true">
+      {children}
+      {hint && <span className="mail-signal" data-fresh={hint.fresh} />}
+    </span>
+  )
+}
 
 export function Sender({
   session,
@@ -13,8 +49,9 @@ export function Sender({
   profile?: boolean
   disabled?: boolean
 }) {
-  const { account, state, settings, select } = session
+  const { account, inboxes, settings, select, openIncoming } = session
   const { t, en } = useLocale()
+  const hint = mailHint(session, en)
   return (
     <Popover
       align="start"
@@ -24,17 +61,20 @@ export function Sender({
         variant: "ghost",
         className: profile ? "profile" : "sender",
         "aria-label": (profile ? t("切换邮箱 ", "Switch account ") : t("发件邮箱 ", "From ")) + account.email,
+        title: hint?.label,
         disabled,
       }}
       trigger={
         profile ? (
           <>
-            <Avatar
-              size={38}
-              src={account.local ? "/landscape.svg" : undefined}
-              alt=""
-              fallback={accountName(account, en)[0]}
-            />
+            <MailIcon hint={hint}>
+              <Avatar
+                size={38}
+                src={account.local ? "/landscape.svg" : undefined}
+                alt=""
+                fallback={accountName(account, en)[0]}
+              />
+            </MailIcon>
             <span className="account-name">
               <strong>
                 {account.local
@@ -49,8 +89,10 @@ export function Sender({
           </>
         ) : (
           <>
-            <Mail size={16} />
-            <span>{account.email}</span>
+            <MailIcon hint={hint}>
+              <Mail size={16} />
+            </MailIcon>
+            <span className="sender-email">{account.email}</span>
             <ChevronDown size={14} />
           </>
         )
@@ -58,25 +100,53 @@ export function Sender({
     >
       {(close) => (
         <>
-          <h4>{profile ? t("切换邮箱", "Switch account") : t("选择发件邮箱", "Send from")}</h4>
-          {state.accounts?.map((a) => (
-            <button
-              key={a.email}
-              className="menu-option"
-              onClick={() => {
-                close()
-                select(a.email)
-              }}
-            >
-              <Mail size={17} />
-              <span className="account-name">
-                {accountName(a, en)}
-                {a.local ? t(" · 示例", " · Demo") : ""}
-                <small>{a.email}</small>
-              </span>
-              {a.email === account.email && <Check size={16} />}
-            </button>
-          ))}
+          <h4 className="account-menu-heading">
+            {profile ? t("切换邮箱", "Switch account") : t("选择发件邮箱", "Send from")}
+            {inboxes.some((i) => i.unread) && <span>{t("未读", "Unread")}</span>}
+          </h4>
+          {inboxes.map(({ account: a, unread, target, fresh }) => {
+            const shortcut =
+              target &&
+              t(
+                `${fresh ? "有新邮件，" : ""}共 ${unread} 封未读，查看「${target.name}」`,
+                `${fresh ? "New mail, " : ""}${unread} unread, open ${target.name}`,
+              )
+            return (
+              <div className="account-row" key={a.email}>
+                <button
+                  className="menu-option"
+                  title={a.email}
+                  onClick={() => {
+                    close()
+                    select(a.email)
+                  }}
+                >
+                  {fresh ? <MailPlus size={17} /> : <Mail size={17} />}
+                  <span className="account-name">
+                    {accountName(a, en)}
+                    {a.local ? t(" · 示例", " · Demo") : ""}
+                    <small>{a.email}</small>
+                  </span>
+                  {a.email === account.email && <Check size={16} />}
+                </button>
+                {target && (
+                  <button
+                    className="account-unread"
+                    data-fresh={fresh}
+                    title={shortcut}
+                    aria-label={`${a.email} · ${shortcut}`}
+                    onClick={() => {
+                      close()
+                      openIncoming(a.email, target.key)
+                    }}
+                  >
+                    {unread > 99 ? "99+" : unread}
+                    <ChevronRight size={13} aria-hidden />
+                  </button>
+                )}
+              </div>
+            )
+          })}
           <hr />
           <button
             className="menu-option"

@@ -350,7 +350,7 @@ button.ce-button.new-chat {
 .history span,
 .account-name,
 .account-name small,
-.sender span,
+.sender-email,
 .mode span,
 .mail-summary :is(b, small, strong) {
   white-space: nowrap;
@@ -391,8 +391,34 @@ button.ce-button.profile {
   justify-content: flex-start;
   gap: 11px;
 }
-.profile .ce-avatar {
+.mail-icon {
+  position: relative;
+  display: inline-flex;
   flex: none;
+}
+.mail-signal {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  background: light-dark(#557ca5, #a5cbf2);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 2px 4px var(--ce-shadow);
+}
+.profile .mail-signal {
+  width: 11px;
+  height: 11px;
+  right: 0;
+  top: 0;
+  box-shadow:
+    0 0 0 2px var(--rail),
+    0 2px 4px var(--ce-shadow);
+}
+.mail-signal[data-fresh="true"] {
+  background: light-dark(#d64237, #ff796d);
 }
 .account-name {
   display: block;
@@ -882,6 +908,40 @@ dd:where(:not(.reader-body *)) b {
 .ce-popup.account-menu {
   width: min(267px, 95vw);
 }
+.account-menu:has(.account-row) {
+  width: min(310px, 95vw);
+}
+.account-menu-heading {
+  display: flex;
+  justify-content: space-between;
+}
+.account-unread {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin: 0 6px;
+  padding: 0 6px 0 11px;
+  min-height: 28px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(#345c84, #c3ddff);
+  background: light-dark(#5686bd21, #9cc5ff23);
+  box-shadow: inset 0 1px var(--ce-light);
+}
+.account-unread[data-fresh="true"] {
+  background: light-dark(#c43d32, #ff8c81);
+  color: light-dark(white, #361510);
+}
+.account-unread:hover {
+  box-shadow: var(--ce-small);
+}
+.account-unread:active {
+  box-shadow: var(--ce-tiny-inset);
+}
 .account-menu h4 {
   font-size: 12px;
   font-weight: 550;
@@ -1341,7 +1401,7 @@ main:has(.mail-pane) > .notice button {
   .list-tools {
     gap: 6px;
   }
-  .list-tools .sender span {
+  .list-tools .sender-email {
     max-width: 100px;
   }
   .reading {
@@ -1444,7 +1504,7 @@ main:has(.mail-pane) > .notice button {
     max-width: 80%;
     order: -1;
   }
-  .list-tools .sender span {
+  .list-tools .sender-email {
     max-width: 55vw;
   }
   .account-row .menu-option {

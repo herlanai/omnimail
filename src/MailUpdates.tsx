@@ -1,8 +1,9 @@
-import { useEffect, useEffectEvent, useState } from "react"
+import { useEffect, useEffectEvent, useMemo, useState } from "react"
 import { OmniWebEvents } from "@omnigo/client"
 import { IconButton, Surface } from "@openvibekit/ceraui"
 import { ArrowRight, MailPlus, X } from "lucide-react"
 import type { Account } from "./api"
+import { inboxSummary } from "./folders"
 import type { Events } from "./services.gen"
 import { useLocale } from "./locale"
 import "./mail-updates.css"
@@ -13,6 +14,7 @@ type Props = {
   accounts: Account[] | null
   busy: boolean
   changed: Changed
+  arrived: (email: string) => void
   outgoing: Changed
   open: (email: string, latestId?: string) => void
 }
@@ -47,10 +49,13 @@ function useMailEvents<K extends "mail.updated" | "mail.outgoing">(
       const subscription = events.on(topic, (event) => {
         if (event && notify(event)) schedule(event.email)
       })
-      // The stream has no replay. Reconcile the local snapshot after a gap.
+      // There is no replay. Reconcile counts between the boot snapshot and
+      // subscribing, then refresh open lists as well on later reconnections.
       void subscription.ready.then(
         () => {
-          if (!disposed && retry !== undefined) schedule()
+          if (disposed) return
+          if (retry !== undefined) schedule()
+          else if (topic === "mail.updated") update(new Set())
           delay = 1000
         },
         () => {},
@@ -71,7 +76,33 @@ function useMailEvents<K extends "mail.updated" | "mail.outgoing">(
   }, [topic, enabled])
 }
 
-export function MailUpdates({ accounts, busy, changed, outgoing, open }: Props) {
+// An arrival stays highlighted after the toast expires. The unread totals always
+// come from the mailbox snapshot, including on first sync and reconnection.
+export function useInboxActivity(
+  accounts: Account[] | null | undefined,
+  visibleInbox: string | undefined,
+  en: boolean,
+) {
+  const [fresh, setFresh] = useState<string[]>([])
+  useEffect(() => {
+    setFresh((emails) => {
+      const remaining = emails.filter(
+        (email) => email !== visibleInbox && accounts?.some((a) => a.email === email && a.unread > 0),
+      )
+      return remaining.length === emails.length ? emails : remaining
+    })
+  }, [accounts, visibleInbox])
+  const inboxes = useMemo(
+    () => (accounts ?? []).map((a) => inboxSummary(a, en, fresh.includes(a.email))),
+    [accounts, en, fresh],
+  )
+  function arrived(email: string) {
+    if (email !== visibleInbox) setFresh((emails) => (emails.includes(email) ? emails : [...emails, email]))
+  }
+  return { inboxes, arrived }
+}
+
+export function MailUpdates({ accounts, busy, changed, arrived, outgoing, open }: Props) {
   const [arrivals, setArrivals] = useState<Arrival[]>([])
   const live = (email: string) => accounts?.some((a) => !a.local && a.email === email)
   useEffect(() => {
@@ -80,6 +111,7 @@ export function MailUpdates({ accounts, busy, changed, outgoing, open }: Props) 
   useMailEvents("mail.updated", !!accounts?.some((a) => !a.local), changed, (event) => {
     if (!live(event.email)) return false
     if (Number.isSafeInteger(event.newCount) && event.newCount > 0) {
+      arrived(event.email)
       setArrivals((list) => {
         const previous = list.find((item) => item.email === event.email)
         const newCount = event.newCount + (previous?.newCount ?? 0)

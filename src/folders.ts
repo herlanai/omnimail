@@ -70,3 +70,21 @@ export function sidebarFolders(account: Account, en: boolean) {
   }
   return rows
 }
+
+export type InboxSummary = {
+  account: Account
+  unread: number
+  target?: SidebarFolder
+  fresh: boolean
+}
+
+export function inboxSummary(account: Account, en: boolean, fresh: boolean): InboxSummary {
+  // Inbox, categories and custom folders partition incoming mail. Starred can overlap them.
+  const incoming = sidebarFolders(account, en).filter((f) => isInboxView(f.key) && f.count > 0)
+  return {
+    account,
+    unread: incoming.reduce((sum, f) => sum + f.count, 0),
+    target: incoming[0],
+    fresh: fresh && account.unread > 0,
+  }
+}

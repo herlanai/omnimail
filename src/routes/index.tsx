@@ -50,10 +50,10 @@ import { draftReply, type ReplyThread } from "../ReplyChat"
 import { MailPane, type PendingRead } from "../MailPane"
 import { FolderNavigation } from "../FolderNavigation"
 import { folderCount, folderName, isCustomFolder, isInboxView, type Folder } from "../folders"
-import { MailUpdates } from "../MailUpdates"
+import { MailUpdates, useInboxActivity } from "../MailUpdates"
 import { SendStatus, useOutbox, type Delivery } from "../Outbox"
 import { localDay } from "../calendar-dates"
-import { Notice, Sender } from "../shared"
+import { MailIcon, mailHint, Notice, Sender } from "../shared"
 import mark from "../../assets/mark.png"
 
 export const Route = createFileRoute("/")({ component: App })
@@ -197,6 +197,8 @@ function App() {
   const account = state?.accounts?.find((a) => a.email === selected) ?? state?.accounts?.[0]
   // Custom folders and provider-specific categories may disappear on account switch.
   const section = browsing && account && !folderName(account, selectedSection, en) ? "inbox" : selectedSection
+  const visibleInbox = section === "inbox" && !page ? account?.email : undefined
+  const { inboxes, arrived } = useInboxActivity(state?.accounts, visibleInbox, en)
   useEffect(() => {
     if (section !== selectedSection) setSelectedSection(section)
   }, [section, selectedSection])
@@ -566,6 +568,8 @@ function App() {
     account,
     state,
     select,
+    inboxes,
+    openIncoming: (email, folder) => openFolder(folder, { email }),
     refresh,
     openContacts: (sender) => {
       setDrawer(false)
@@ -597,6 +601,7 @@ function App() {
     },
   }
   const { glaze, dark } = state.prefs
+  const hint = mailHint(session, en)
   const addingSender = contacts?.addSender
   const visiblePage = !addingSender && page
   const current =
@@ -748,18 +753,24 @@ function App() {
                 className="panel"
                 size="sm"
                 aria-label={compact ? t("展开侧栏", "Show sidebar") : t("收起侧栏", "Hide sidebar")}
+                title={compact ? hint?.label : undefined}
                 onClick={() => setCompact(!compact)}
               >
-                <PanelLeft size={19} />
+                <MailIcon hint={compact ? hint : undefined}>
+                  <PanelLeft size={19} />
+                </MailIcon>
               </IconButton>
               <IconButton
                 variant="ghost"
                 className="show-drawer"
                 size="sm"
                 aria-label={t("打开菜单", "Open menu")}
+                title={hint?.label}
                 onClick={() => setDrawer(true)}
               >
-                <Menu size={20} />
+                <MailIcon hint={hint}>
+                  <Menu size={20} />
+                </MailIcon>
               </IconButton>
               <div className="bar-line" />
               {visiblePage ? (
@@ -999,6 +1010,7 @@ function App() {
             accounts={state.accounts}
             busy={busy}
             changed={mailChanged}
+            arrived={arrived}
             outgoing={outgoingChanged}
             open={(email, latestId) => {
               openFolder("inbox", { email, id: latestId })

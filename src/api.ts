@@ -1,5 +1,6 @@
 import { OmniWebClient, OmniWebError, OmniWebStreams } from "@omnigo/client"
 import { feedback } from "./feedback"
+import type { Folder, InboxSummary } from "./folders"
 import { streamPreview } from "./stream-preview"
 import type { Services, Streams } from "./services.gen"
 
@@ -17,6 +18,8 @@ export type Session = {
   refresh: () => Promise<void>
   settings: (tab: SettingsTab) => void
   select: (email: string) => void
+  inboxes: InboxSummary[]
+  openIncoming: (email: string, folder: Folder) => void
   openContacts: (sender?: { name: string; email: string }) => void
   calendar: {
     select: (date: string, id?: string) => void
